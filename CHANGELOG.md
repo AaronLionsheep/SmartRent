@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.0.8](https://github.com/AaronLionsheep/SmartRent/compare/v1.0.7...v1.0.8) (2026-12-04)
+
+
+### Miscellaneous Chores
+
+* **deps:** update dependency pyotp to v2.12.3 ([#97](https://github.com/AaronLionsheep/SmartRent/issues/97)) ([1f9e06f](https://github.com/AaronLionsheep/SmartRent/commit/1f9e06f4b51b5510caffbd4aeb67b4e85593ce8c))
+* **deps:** update dependency pyotp to v2.12.4 ([#99](https://github.com/AaronLionsheep/SmartRent/issues/99)) ([133fad4](https://github.com/AaronLionsheep/SmartRent/commit/133fad4e7bf0b9e45adda34199d730a05b679297))
+
 ## [1.0.7](https://github.com/AaronLionsheep/SmartRent/compare/v1.0.6...v1.0.7) (2026-11-27)
 
 
