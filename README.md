@@ -1,11 +1,12 @@
 # SmartRent for Indigo
 
-An [Indigo](https://www.indigodomo.com) plugin that brings your [SmartRent](https://smartrent.com) apartment devices into your Indigo home automation setup. Once connected, your SmartRent door locks and thermostats show up as native Indigo devices, so you can control them from Indigo, Control Pages, triggers, schedules and Action Groups, and they stay in sync with live updates from SmartRent.
+An [Indigo](https://www.indigodomo.com) plugin that brings your [SmartRent](https://smartrent.com) apartment devices into your Indigo home automation setup. Once connected, your SmartRent door locks, thermostats and leak sensors show up as native Indigo devices, so you can control them from Indigo, Control Pages, triggers, schedules and Action Groups, and they stay in sync with live updates from SmartRent.
 
 ## Features
 
 - **Door locks**: lock and unlock, live locked/unlocked status with the matching lock icon, battery level, and online status.
 - **Thermostats**: set HVAC mode (Heat, Cool, Auto, Off), fan mode (Auto or Always On), heat and cool setpoints (including increase/decrease), with live temperature, humidity, heating/cooling state, and online status.
+- **Leak sensors**: live leak/dry status with the matching sensor icon, battery level, and online status.
 - **Live updates**: device state is pushed from SmartRent as it changes, so Indigo reflects changes made in the SmartRent app or at the device itself.
 - **Two-factor authentication**: the plugin generates SmartRent 2FA codes automatically from your authenticator secret, so it can log in unattended.
 
@@ -48,7 +49,7 @@ Some setup screens show the secret in groups separated by spaces (for example, `
 ## Adding devices
 
 1. In Indigo, create a new device and choose **SmartRent** as the type.
-2. Pick the model: **Door Lock** or **Thermostat**.
+2. Pick the model: **Door Lock**, **Thermostat**, or **Leak Sensor**.
 3. Select the matching device from the **SmartRent Device** menu, which lists the devices on your SmartRent account of that kind.
 4. Save. The device will populate with its current state and then update live.
 
@@ -77,14 +78,25 @@ Thermostats are native Indigo thermostat devices and support the built-in thermo
 
 The device also reports current temperature, humidity, whether heating or cooling is running, and an `online` state.
 
+### Leak Sensor
+
+Leak sensors are Indigo sensor devices. They show **Leak** or **Dry** in the device list, with the tripped sensor icon while a leak is detected.
+
+| State | Description |
+|---|---|
+| `onOffState` | `true` when a leak is detected (shown as Leak / Dry). |
+| `batteryLevel` | Battery percentage reported by the sensor. |
+| `online` | Whether SmartRent reports the sensor as online. |
+
 ## Using SmartRent devices in Indigo
 
-Because these are standard Indigo devices, you can use them anywhere you'd use a built-in lock or thermostat. A few ideas:
+Because these are standard Indigo devices, you can use them anywhere you'd use a built-in lock, thermostat or sensor. A few ideas:
 
 - Trigger an Action Group when the front door is unlocked.
 - Lock the door on a schedule each night.
 - Switch the thermostat to a setback temperature when everyone leaves.
-- Get a notification when a device's `online` state becomes false, or when a lock's battery runs low.
+- Send a notification when a leak sensor detects water.
+- Get a notification when a device's `online` state becomes false, or when a lock's or leak sensor's battery runs low.
 
 From a Python script in Indigo, the standard device commands work too:
 
@@ -108,7 +120,7 @@ See the Indigo [scripting tutorial](https://www.indigodomo.com/docs/plugin_scrip
 - **The SmartRent Device menu says "No connection to SmartRent API"**: the plugin couldn't log in. Look in the Event Log for one of the login errors above, fix the cause, then reload the plugin.
 - **"Can't reach '...': not connected to SmartRent."**: the plugin isn't logged in to SmartRent, so it can't control the device. Look in the Event Log for one of the login errors above, fix the cause, then reload the plugin.
 - **"No SmartRent device linked to ..."**: edit the Indigo device and choose a device from the **SmartRent Device** menu.
-- **A device is missing from the SmartRent Device menu**: the device list is loaded when the plugin starts, so devices added to your SmartRent account afterward won't appear until you reload the plugin. Also check that you picked the right model: the menu only lists SmartRent devices of the selected kind (Door Lock or Thermostat).
+- **A device is missing from the SmartRent Device menu**: the device list is loaded when the plugin starts, so devices added to your SmartRent account afterward won't appear until you reload the plugin. Also check that you picked the right model: the menu only lists SmartRent devices of the selected kind (Door Lock, Thermostat, or Leak Sensor).
 - **Something else**: set the log level to **Debug**, reproduce the problem, and include the relevant Indigo Event Log lines when asking for help.
 
 For help, post in the plugin's [Indigo forum](https://forums.indigodomo.com/viewforum.php?f=330) or open an [issue](https://github.com/AaronLionsheep/SmartRent/issues).

@@ -9,7 +9,7 @@ The plugin source lives in `SmartRent.indigoPlugin/Contents/Server Plugin/`:
 | File | Purpose |
 |---|---|
 | `plugin.py` | Plugin logic: SmartRent login, device sync, and Indigo action handlers. |
-| `Devices.xml` | Door Lock and Thermostat device definitions. |
+| `Devices.xml` | Door Lock, Thermostat, and Leak Sensor device definitions. |
 | `PluginConfig.xml` | Plugin configuration dialog. |
 | `requirements.txt` | Pinned Python dependencies. |
 
