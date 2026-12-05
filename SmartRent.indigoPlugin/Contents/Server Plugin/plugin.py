@@ -9,6 +9,7 @@ from typing import Any, TypeVar
 
 import aiohttp
 import indigo  # pyright: ignore[reportMissingImports]
+from lock_notifications import describe_notification, is_jammed
 from more_itertools import first
 from pyotp import TOTP
 from smartrent import (
@@ -205,6 +206,9 @@ class Plugin(indigo.PluginBase):
             True or false to indicate if the device was started.
         """
         self.logger.debug(f"Starting {device.name}...")
+
+        # Pick up any states added to Devices.xml since this device was created
+        device.stateListOrDisplayStateIdChanged()
 
         smartrent_device = self.get_smartrent_device_for_device(device)
         if not smartrent_device:
@@ -431,6 +435,7 @@ class Plugin(indigo.PluginBase):
         self.logger.debug(f"Received device update: {_updated_data}")
 
         state_updates = {"online": smartrent_device.get_online()}
+        ui_values: dict[str, str] = {}
 
         if device.deviceTypeId == "thermostat":
             if not isinstance(smartrent_device, SmartRentThermostat):
@@ -478,6 +483,20 @@ class Plugin(indigo.PluginBase):
                 }
             )
 
+            notification = smartrent_device.get_notification() or ""
+            description = describe_notification(notification)
+            if notification != device.states.get("lastNotification"):
+                self.logger.debug(f"'{device.name}' notification: {notification!r} ({description})")
+            state_updates["lastNotification"] = notification
+            ui_values["lastNotification"] = description
+            state_updates["lastNotificationDescription"] = description
+
+            was_jammed = bool(device.states.get("jammed", False))
+            jammed = is_jammed(notification, currently_jammed=was_jammed)
+            if jammed and not was_jammed:
+                self.logger.warning(f"'{device.name}' is jammed: {description}")
+            state_updates["jammed"] = jammed
+
             if smartrent_device.get_locked():
                 device.updateStateImageOnServer(indigo.kStateImageSel.Locked)
                 device.updateStateOnServer("lockStatus", "locked", uiValue="Locked")
@@ -492,16 +511,24 @@ class Plugin(indigo.PluginBase):
                 )
                 return
 
+            leak_detected = bool(smartrent_device.get_active())
             state_updates["batteryLevel"] = smartrent_device.get_battery_level()
+            state_updates["onOffState"] = leak_detected
+            ui_values["onOffState"] = "Leak" if leak_detected else "Dry"
 
-            if smartrent_device.get_active():
+            if leak_detected:
                 device.updateStateImageOnServer(indigo.kStateImageSel.SensorTripped)
-                device.updateStateOnServer("onOffState", True, uiValue="Leak")
             else:
                 device.updateStateImageOnServer(indigo.kStateImageSel.SensorOff)
-                device.updateStateOnServer("onOffState", False, uiValue="Dry")
 
-        device.updateStatesOnServer([{"key": key, "value": value} for key, value in state_updates.items()])
+        device.updateStatesOnServer(
+            [
+                {"key": key, "value": value, "uiValue": ui_values[key]}
+                if key in ui_values
+                else {"key": key, "value": value}
+                for key, value in state_updates.items()
+            ]
+        )
 
     ##########################################################################
     # MARK: UI Validation
