@@ -1,5 +1,15 @@
 # Changelog
 
+## [1.1.1](https://github.com/AaronLionsheep/SmartRent/compare/v1.1.0...v1.1.1) (2026-12-05)
+
+
+### Bug Fixes
+
+* log failed SmartRent commands ([#107](https://github.com/AaronLionsheep/SmartRent/issues/107)) ([d37391e](https://github.com/AaronLionsheep/SmartRent/commit/d37391e17a990fee941a1b85fd748ad5f43f13b3))
+* only show restart message when credentials change ([#105](https://github.com/AaronLionsheep/SmartRent/issues/105)) ([f045e0e](https://github.com/AaronLionsheep/SmartRent/commit/f045e0ef726d401c5ee9a1f4b58857c1c335b28d))
+* remove device update callbacks when devices stop ([#106](https://github.com/AaronLionsheep/SmartRent/issues/106)) ([cb8e13b](https://github.com/AaronLionsheep/SmartRent/commit/cb8e13b1da64711b6dba1eaa45f2b13d608f2949))
+* require a SmartRent device when saving a device ([#104](https://github.com/AaronLionsheep/SmartRent/issues/104)) ([61a25b3](https://github.com/AaronLionsheep/SmartRent/commit/61a25b3d810789716bb7d7116a44e03c9428d59a))
+
 ## [1.1.0](https://github.com/AaronLionsheep/SmartRent/compare/v1.0.8...v1.1.0) (2026-12-05)
 
 
