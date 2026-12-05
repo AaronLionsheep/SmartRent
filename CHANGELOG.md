@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.1.0](https://github.com/AaronLionsheep/SmartRent/compare/v1.0.8...v1.1.0) (2026-12-05)
+
+
+### Features
+
+* add leak sensor device ([#101](https://github.com/AaronLionsheep/SmartRent/issues/101)) ([ee0c946](https://github.com/AaronLionsheep/SmartRent/commit/ee0c946953b7d733281d5c2e00919d8f059ad8b3))
+* expose door lock notification and jammed states ([#102](https://github.com/AaronLionsheep/SmartRent/issues/102)) ([bddd91f](https://github.com/AaronLionsheep/SmartRent/commit/bddd91fe6c04ebd22244e6b1cf7363649ea4c92e))
+
 ## [1.0.8](https://github.com/AaronLionsheep/SmartRent/compare/v1.0.7...v1.0.8) (2026-12-04)
 
 
