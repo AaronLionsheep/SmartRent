@@ -567,8 +567,12 @@ class Plugin(indigo.PluginBase):
         :param valuesDict: The values in the Config UI.
         :param typeId: the device type as specified in the type attribute.
         :param devId: The id of the device (0 if a new device).
-        :return: True if the config is valid.
+        :return: True if the config is valid, otherwise False with an error dict.
         """
+        if valuesDict.get("smartrent-device", "") in ("", "-1"):
+            errors = indigo.Dict()
+            errors["smartrent-device"] = "Select a SmartRent device."
+            return False, valuesDict, errors
         return True, valuesDict
 
     def validateActionConfigUi(self, valuesDict, typeId, deviceId):
