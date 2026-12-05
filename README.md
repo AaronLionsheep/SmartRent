@@ -94,6 +94,11 @@ SmartRent reports lock events as Z-Wave alarm codes in the form `ALARM_TYPE_<typ
 
 To see what your lock sends, set the plugin's log level to **Debug** and operate the lock: each new notification is logged with its description. To trigger on a specific event, use a **Device State Changed** trigger on `lastNotification` with the raw value, since it doesn't change if the descriptions are reworded.
 
+When setting up lock triggers, keep in mind:
+
+- **The notification arrives after the lock state.** SmartRent sends them as separate updates, so `lockStatus` changes first and `lastNotification` a moment later. To act on *how* the lock was operated, trigger on `lastNotification` changing, not on `lockStatus`. An action triggered by `lockStatus` that reads `lastNotification` will see the previous event.
+- **Repeated notifications don't fire a trigger.** If the lock sends the same notification twice in a row (for example, two manual unlocks with nothing in between), the state's value doesn't change, so a **Device State Changed** trigger fires only the first time.
+
 ### Thermostat
 
 Thermostats are native Indigo thermostat devices and support the built-in thermostat actions.
