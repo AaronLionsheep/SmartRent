@@ -14,6 +14,7 @@ from more_itertools import first
 from pyotp import TOTP
 from smartrent import (
     DoorLock as SmartRentDoorLock,
+    LeakSensor as SmartRentLeakSensor,
     Thermostat as SmartRentThermostat,
     async_login,
 )
@@ -502,6 +503,23 @@ class Plugin(indigo.PluginBase):
             else:
                 device.updateStateImageOnServer(indigo.kStateImageSel.Unlocked)
                 device.updateStateOnServer("lockStatus", "unlocked", uiValue="Unlocked")
+
+        elif device.deviceTypeId == "leakSensor":
+            if not isinstance(smartrent_device, SmartRentLeakSensor):
+                self.logger.error(
+                    f"The SmartRent device associated with '{device.name}' was not found to be a SmartRent Leak Sensor!"
+                )
+                return
+
+            leak_detected = bool(smartrent_device.get_active())
+            state_updates["batteryLevel"] = smartrent_device.get_battery_level()
+            state_updates["onOffState"] = leak_detected
+            ui_values["onOffState"] = "Leak" if leak_detected else "Dry"
+
+            if leak_detected:
+                device.updateStateImageOnServer(indigo.kStateImageSel.SensorTripped)
+            else:
+                device.updateStateImageOnServer(indigo.kStateImageSel.SensorOff)
 
         device.updateStatesOnServer(
             [

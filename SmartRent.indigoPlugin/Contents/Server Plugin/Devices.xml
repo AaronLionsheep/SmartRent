@@ -86,4 +86,31 @@
         </States>
         <UiDisplayStateId>lockStatus</UiDisplayStateId>
     </Device>
+
+    <Device type="sensor" id="leakSensor" subType="kSensorDeviceSubType.WaterLeak">
+        <Name>Leak Sensor</Name>
+        <ConfigUI>
+            <Field type="checkbox" id="SupportsBatteryLevel" defaultValue="true" hidden="true" />
+            <Field type="checkbox" id="SupportsStatusRequest" defaultValue="true" hidden="true" />
+            <Field type="checkbox" id="SupportsOnState" defaultValue="true" hidden="true" />
+            <Field type="checkbox" id="SupportsSensorValue" defaultValue="false" hidden="true" />
+            <Field type="checkbox" id="AllowOnStateChange" defaultValue="false" hidden="true" />
+
+            <Field id="smartrent-device" type="menu">
+                <Label>SmartRent Device:</Label>
+                <List class="self" filter="leak_sensor" method="get_smartrent_devices"/>
+            </Field>
+
+            <Field id="refresh-hint" type="label" fontSize="small" fontColor="darkgray">
+                <Label>Don't see a new device? Reload the plugin to refresh the list.</Label>
+            </Field>
+        </ConfigUI>
+        <States>
+            <State id="online">
+                <ValueType>Boolean</ValueType>
+                <TriggerLabel>Online</TriggerLabel>
+                <ControlPageLabel>Online</ControlPageLabel>
+            </State>
+        </States>
+    </Device>
 </Devices>
