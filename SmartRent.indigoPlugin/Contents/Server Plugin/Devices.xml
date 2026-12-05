@@ -71,6 +71,18 @@
                 <TriggerLabel>Last Notification</TriggerLabel>
                 <ControlPageLabel>Last Notification</ControlPageLabel>
             </State>
+
+            <State id="lastNotificationDescription">
+                <ValueType>String</ValueType>
+                <TriggerLabel>Last Notification Description</TriggerLabel>
+                <ControlPageLabel>Last Notification Description</ControlPageLabel>
+            </State>
+
+            <State id="jammed">
+                <ValueType>Boolean</ValueType>
+                <TriggerLabel>Jammed</TriggerLabel>
+                <ControlPageLabel>Jammed</ControlPageLabel>
+            </State>
         </States>
         <UiDisplayStateId>lockStatus</UiDisplayStateId>
     </Device>

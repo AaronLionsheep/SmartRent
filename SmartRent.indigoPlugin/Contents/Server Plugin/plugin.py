@@ -9,6 +9,7 @@ from typing import Any, TypeVar
 
 import aiohttp
 import indigo  # pyright: ignore[reportMissingImports]
+from lock_notifications import describe_notification, is_jammed
 from more_itertools import first
 from pyotp import TOTP
 from smartrent import (
@@ -433,6 +434,7 @@ class Plugin(indigo.PluginBase):
         self.logger.debug(f"Received device update: {_updated_data}")
 
         state_updates = {"online": smartrent_device.get_online()}
+        ui_values: dict[str, str] = {}
 
         if device.deviceTypeId == "thermostat":
             if not isinstance(smartrent_device, SmartRentThermostat):
@@ -481,9 +483,18 @@ class Plugin(indigo.PluginBase):
             )
 
             notification = smartrent_device.get_notification() or ""
+            description = describe_notification(notification)
             if notification != device.states.get("lastNotification"):
-                self.logger.debug(f"'{device.name}' notification: {notification!r}")
+                self.logger.debug(f"'{device.name}' notification: {notification!r} ({description})")
             state_updates["lastNotification"] = notification
+            ui_values["lastNotification"] = description
+            state_updates["lastNotificationDescription"] = description
+
+            was_jammed = bool(device.states.get("jammed", False))
+            jammed = is_jammed(notification, currently_jammed=was_jammed)
+            if jammed and not was_jammed:
+                self.logger.warning(f"'{device.name}' is jammed: {description}")
+            state_updates["jammed"] = jammed
 
             if smartrent_device.get_locked():
                 device.updateStateImageOnServer(indigo.kStateImageSel.Locked)
@@ -492,7 +503,14 @@ class Plugin(indigo.PluginBase):
                 device.updateStateImageOnServer(indigo.kStateImageSel.Unlocked)
                 device.updateStateOnServer("lockStatus", "unlocked", uiValue="Unlocked")
 
-        device.updateStatesOnServer([{"key": key, "value": value} for key, value in state_updates.items()])
+        device.updateStatesOnServer(
+            [
+                {"key": key, "value": value, "uiValue": ui_values[key]}
+                if key in ui_values
+                else {"key": key, "value": value}
+                for key, value in state_updates.items()
+            ]
+        )
 
     ##########################################################################
     # MARK: UI Validation
