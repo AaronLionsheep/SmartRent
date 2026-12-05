@@ -205,6 +205,9 @@ class Plugin(indigo.PluginBase):
         """
         self.logger.debug(f"Starting {device.name}...")
 
+        # Pick up any states added to Devices.xml since this device was created
+        device.stateListOrDisplayStateIdChanged()
+
         smartrent_device = self.get_smartrent_device_for_device(device)
         if not smartrent_device:
             return
