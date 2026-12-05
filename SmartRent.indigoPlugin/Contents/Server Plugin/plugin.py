@@ -175,7 +175,7 @@ class Plugin(indigo.PluginBase):
         self._async_thread = threading.Thread(target=run)
         self._async_thread.start()
 
-    def run(self, coro: Coroutine[Any, Any, _T]) -> Future[_T]:
+    def run(self, coro: Coroutine[Any, Any, _T], description: str | None = None) -> Future[_T]:
         """
         Runs a coroutine in the event loop from the main Indio thread on the asyncio thread.
 
@@ -184,12 +184,29 @@ class Plugin(indigo.PluginBase):
         coro: Couroutine
             The coroutine to run.
 
+        description: str | None
+            A description of the action, phrased to follow "Failed to". When provided, a failure of the coroutine is
+            logged as an error. Leave unset when the caller handles the result itself.
+
         Returns
         -------
         future: Future
             The future reference to the running coroutine.
         """
-        return asyncio.run_coroutine_threadsafe(coro, loop=self.loop)
+        future = asyncio.run_coroutine_threadsafe(coro, loop=self.loop)
+        if description:
+            future.add_done_callback(partial(self._log_failure, description))
+        return future
+
+    def _log_failure(self, description: str, future: Future) -> None:
+        """
+        Logs the failure of a future started by `run`. Cancelled futures are ignored.
+        """
+        if future.cancelled():
+            return
+
+        if (exc := future.exception()) is not None:
+            self.logger.error(f"Failed to {description}: {exc}", exc_info=exc)
 
     @staticmethod
     async def _call_in_loop(func: Callable[[], None]) -> None:
@@ -240,7 +257,10 @@ class Plugin(indigo.PluginBase):
         self._update_handlers[device.id] = (smartrent_device, update_handler)
 
         # Configure the SmartRent device to receive live updates
-        self.run(self._call_in_loop(smartrent_device.start_updater))
+        self.run(
+            self._call_in_loop(smartrent_device.start_updater),
+            description=f"start live updates for '{device.name}'",
+        )
 
     def deviceStopComm(self, device):
         """
@@ -269,7 +289,10 @@ class Plugin(indigo.PluginBase):
 
         # Several Indigo devices can share one SmartRent device, so only stop its updater once nothing else uses it
         if not any(other is smartrent_device for other, _ in self._update_handlers.values()):
-            self.run(self._call_in_loop(smartrent_device.stop_updater))
+            self.run(
+                self._call_in_loop(smartrent_device.stop_updater),
+                description=f"stop live updates for '{device.name}'",
+            )
 
     def didDeviceCommPropertyChange(self, original_device, updated_device):
         """
@@ -321,10 +344,10 @@ class Plugin(indigo.PluginBase):
                 return
 
             if action.deviceAction == indigo.kDeviceAction.Lock:
-                self.run(smartrent_device.async_set_locked(True))
+                self.run(smartrent_device.async_set_locked(True), description=f"lock '{device.name}'")
 
             elif action.deviceAction == indigo.kDeviceAction.Unlock:
-                self.run(smartrent_device.async_set_locked(False))
+                self.run(smartrent_device.async_set_locked(False), description=f"unlock '{device.name}'")
 
     def actionControlUniversal(self, action, device):
         """
@@ -339,7 +362,7 @@ class Plugin(indigo.PluginBase):
             return
 
         if action.deviceAction == indigo.kUniversalAction.RequestStatus:
-            self.run(smartrent_device._async_fetch_state())
+            self.run(smartrent_device._async_fetch_state(), description=f"request status of '{device.name}'")
 
     def actionControlThermostat(self, action, device):
         """
@@ -361,33 +384,63 @@ class Plugin(indigo.PluginBase):
 
         if action.thermostatAction == indigo.kThermostatAction.SetHvacMode:
             if mode := INDIGO_SMARTRENT_HVAC_MODES.get(action.actionMode):
-                self.run(smartrent_device.async_set_mode(mode))
+                self.run(
+                    smartrent_device.async_set_mode(mode),
+                    description=f"set HVAC mode of '{device.name}' to {mode}",
+                )
             else:
                 self.logger.warning(f"Unsupported Hvac mode: {action.actionMode}")
 
         elif action.thermostatAction == indigo.kThermostatAction.SetFanMode:
             if mode := INDIGO_SMARTRENT_HVAC_FAN_MODES.get(action.actionMode):
-                self.run(smartrent_device.async_set_fan_mode(mode))
+                self.run(
+                    smartrent_device.async_set_fan_mode(mode),
+                    description=f"set fan mode of '{device.name}' to {mode}",
+                )
             else:
                 self.logger.warning(f"Unsupported fan mode: {action.actionMode}")
 
         elif action.thermostatAction == indigo.kThermostatAction.SetCoolSetpoint:
-            self.run(smartrent_device.async_set_cooling_setpoint(action.actionValue))
+            value = action.actionValue
+            self.run(
+                smartrent_device.async_set_cooling_setpoint(value),
+                description=f"set cool setpoint of '{device.name}' to {value}",
+            )
 
         elif action.thermostatAction == indigo.kThermostatAction.SetHeatSetpoint:
-            self.run(smartrent_device.async_set_heating_setpoint(action.actionValue))
+            value = action.actionValue
+            self.run(
+                smartrent_device.async_set_heating_setpoint(value),
+                description=f"set heat setpoint of '{device.name}' to {value}",
+            )
 
         elif action.thermostatAction == indigo.kThermostatAction.DecreaseCoolSetpoint:
-            self.run(smartrent_device.async_set_cooling_setpoint(device.coolSetpoint - action.actionValue))
+            value = device.coolSetpoint - action.actionValue
+            self.run(
+                smartrent_device.async_set_cooling_setpoint(value),
+                description=f"set cool setpoint of '{device.name}' to {value}",
+            )
 
         elif action.thermostatAction == indigo.kThermostatAction.IncreaseCoolSetpoint:
-            self.run(smartrent_device.async_set_cooling_setpoint(device.coolSetpoint + action.actionValue))
+            value = device.coolSetpoint + action.actionValue
+            self.run(
+                smartrent_device.async_set_cooling_setpoint(value),
+                description=f"set cool setpoint of '{device.name}' to {value}",
+            )
 
         elif action.thermostatAction == indigo.kThermostatAction.DecreaseHeatSetpoint:
-            self.run(smartrent_device.async_set_heating_setpoint(device.heatSetpoint - action.actionValue))
+            value = device.heatSetpoint - action.actionValue
+            self.run(
+                smartrent_device.async_set_heating_setpoint(value),
+                description=f"set heat setpoint of '{device.name}' to {value}",
+            )
 
         elif action.thermostatAction == indigo.kThermostatAction.IncreaseHeatSetpoint:
-            self.run(smartrent_device.async_set_heating_setpoint(device.heatSetpoint + action.actionValue))
+            value = device.heatSetpoint + action.actionValue
+            self.run(
+                smartrent_device.async_set_heating_setpoint(value),
+                description=f"set heat setpoint of '{device.name}' to {value}",
+            )
 
     ##########################################################################
     # MARK: SmartRent
