@@ -84,6 +84,9 @@ class Plugin(indigo.PluginBase):
         self.loop = None
         self._async_thread = None
         self.api = None
+        self.email = None
+        self.password = None
+        self.tfa_secret = None
 
         self.initialize_asyncio()
 
@@ -623,7 +626,12 @@ class Plugin(indigo.PluginBase):
 
         self.setLogLevel(valuesDict.get("log-level", "info"))
 
-        self.logger.info("Restart the plugin if credentials have changed.")
+        if (
+            valuesDict.get("email") != self.email
+            or valuesDict.get("password") != self.password
+            or valuesDict.get("tfa-secret") != self.tfa_secret
+        ):
+            self.logger.info("SmartRent credentials changed. Reload the plugin to reconnect.")
 
     ##########################################################################
     # MARK: Utilities
