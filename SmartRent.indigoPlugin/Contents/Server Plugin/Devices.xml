@@ -65,6 +65,12 @@
                 <TriggerLabel>Status</TriggerLabel>
                 <ControlPageLabel>Status</ControlPageLabel>
             </State>
+
+            <State id="lastNotification">
+                <ValueType>String</ValueType>
+                <TriggerLabel>Last Notification</TriggerLabel>
+                <ControlPageLabel>Last Notification</ControlPageLabel>
+            </State>
         </States>
         <UiDisplayStateId>lockStatus</UiDisplayStateId>
     </Device>

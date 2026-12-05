@@ -4,7 +4,7 @@ An [Indigo](https://www.indigodomo.com) plugin that brings your [SmartRent](http
 
 ## Features
 
-- **Door locks**: lock and unlock, live locked/unlocked status with the matching lock icon, battery level, and online status.
+- **Door locks**: lock and unlock, live locked/unlocked status with the matching lock icon, battery level, the lock's last notification (such as how it was operated), and online status.
 - **Thermostats**: set HVAC mode (Heat, Cool, Auto, Off), fan mode (Auto or Always On), heat and cool setpoints (including increase/decrease), with live temperature, humidity, heating/cooling state, and online status.
 - **Live updates**: device state is pushed from SmartRent as it changes, so Indigo reflects changes made in the SmartRent app or at the device itself.
 - **Two-factor authentication**: the plugin generates SmartRent 2FA codes automatically from your authenticator secret, so it can log in unattended.
@@ -64,6 +64,9 @@ Door locks are Indigo relay devices with the lock subtype, so Indigo shows them 
 | `onOffState` | `true` when locked. |
 | `batteryLevel` | Battery percentage reported by the lock. |
 | `online` | Whether SmartRent reports the lock as online. |
+| `lastNotification` | The most recent notification SmartRent reported for the lock, such as how it was last operated (keypad, manually, or from the app) or an error like a jam. Empty until the lock reports one. |
+
+`lastNotification` holds SmartRent's text unchanged, and the exact values depend on the lock model. To see what your lock sends, set the plugin's log level to **Debug** and operate the lock: each new notification is logged. You can then use those values in a **Device State Changed** trigger.
 
 ### Thermostat
 
@@ -83,6 +86,7 @@ Because these are standard Indigo devices, you can use them anywhere you'd use a
 
 - Trigger an Action Group when the front door is unlocked.
 - Lock the door on a schedule each night.
+- Run an Action Group when a lock's `lastNotification` changes, for example when the door is unlocked from the keypad.
 - Switch the thermostat to a setback temperature when everyone leaves.
 - Get a notification when a device's `online` state becomes false, or when a lock's battery runs low.
 

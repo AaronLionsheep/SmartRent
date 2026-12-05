@@ -477,6 +477,11 @@ class Plugin(indigo.PluginBase):
                 }
             )
 
+            notification = smartrent_device.get_notification() or ""
+            if notification != device.states.get("lastNotification"):
+                self.logger.debug(f"'{device.name}' notification: {notification!r}")
+            state_updates["lastNotification"] = notification
+
             if smartrent_device.get_locked():
                 device.updateStateImageOnServer(indigo.kStateImageSel.Locked)
                 device.updateStateOnServer("lockStatus", "locked", uiValue="Locked")
