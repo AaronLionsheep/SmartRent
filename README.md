@@ -4,7 +4,7 @@ An [Indigo](https://www.indigodomo.com) plugin that brings your [SmartRent](http
 
 ## Features
 
-- **Door locks**: lock and unlock, live locked/unlocked status with the matching lock icon, battery level, and online status.
+- **Door locks**: lock and unlock, live locked/unlocked status with the matching lock icon, battery level, the lock's last notification (such as how it was operated), and online status.
 - **Thermostats**: set HVAC mode (Heat, Cool, Auto, Off), fan mode (Auto or Always On), heat and cool setpoints (including increase/decrease), with live temperature, humidity, heating/cooling state, and online status.
 - **Live updates**: device state is pushed from SmartRent as it changes, so Indigo reflects changes made in the SmartRent app or at the device itself.
 - **Two-factor authentication**: the plugin generates SmartRent 2FA codes automatically from your authenticator secret, so it can log in unattended.
@@ -64,6 +64,40 @@ Door locks are Indigo relay devices with the lock subtype, so Indigo shows them 
 | `onOffState` | `true` when locked. |
 | `batteryLevel` | Battery percentage reported by the lock. |
 | `online` | Whether SmartRent reports the lock as online. |
+| `lastNotification` | The most recent notification SmartRent reported for the lock, as SmartRent sends it (for example `ALARM_TYPE_19_LEVEL_3`). Shown in Indigo as its description. Empty until the lock reports one. |
+| `lastNotificationDescription` | A plain-language description of `lastNotification`, such as `Unlocked at keypad (user 3)`. Notifications the plugin doesn't recognize are shown unchanged. |
+| `jammed` | `true` after the lock reports a jam, until it next locks or unlocks successfully. |
+
+SmartRent reports lock events as Z-Wave alarm codes in the form `ALARM_TYPE_<type>_LEVEL_<level>`. The plugin describes the codes below, which come from Yale's Z-Wave documentation. Other brands mostly use the same codes, but some differ.
+
+| Type | Event | Level |
+|---|---|---|
+| 9 | Deadbolt jammed | 1 = while locking, 2 = while unlocking |
+| 17 | Keypad lock jammed | |
+| 18 | Locked at keypad | User code slot (0 = master code) |
+| 19 | Unlocked at keypad | User code slot (0 = master code) |
+| 21 | Locked manually | 1 = key or thumb turn, 2 = touch to lock, 3 = inside button |
+| 22 | Unlocked manually | 1 = key or thumb turn, 2 = inside button |
+| 24 | Locked remotely (app, Indigo) | |
+| 25 | Unlocked remotely (app, Indigo) | |
+| 27 | Auto re-locked | |
+| 33 | User code deleted | User code slot (0 = all codes) |
+| 112 | User code added or changed | User code slot (0 = programming code) |
+| 113 | Duplicate user code | User code slot |
+| 130 | Lock clock needs to be set | |
+| 131 | Disabled user code entered | User code slot |
+| 132 | User code entered outside its schedule | User code slot |
+| 160 | Invalid code entered | Attempt number |
+| 161 | Tamper alarm | 1 = too many keypad attempts, 2 = front cover removed |
+| 167 | Low battery | Battery % |
+| 168 | Critical battery | Battery % |
+
+To see what your lock sends, set the plugin's log level to **Debug** and operate the lock: each new notification is logged with its description. To trigger on a specific event, use a **Device State Changed** trigger on `lastNotification` with the raw value, since it doesn't change if the descriptions are reworded.
+
+When setting up lock triggers, keep in mind:
+
+- **The notification arrives after the lock state.** SmartRent sends them as separate updates, so `lockStatus` changes first and `lastNotification` a moment later. To act on *how* the lock was operated, trigger on `lastNotification` changing, not on `lockStatus`. An action triggered by `lockStatus` that reads `lastNotification` will see the previous event.
+- **Repeated notifications don't fire a trigger.** If the lock sends the same notification twice in a row (for example, two manual unlocks with nothing in between), the state's value doesn't change, so a **Device State Changed** trigger fires only the first time.
 
 ### Thermostat
 
@@ -83,6 +117,8 @@ Because these are standard Indigo devices, you can use them anywhere you'd use a
 
 - Trigger an Action Group when the front door is unlocked.
 - Lock the door on a schedule each night.
+- Run an Action Group when a lock's `lastNotification` changes, for example when the door is unlocked from the keypad.
+- Get a notification when a lock's `jammed` state becomes true.
 - Switch the thermostat to a setback temperature when everyone leaves.
 - Get a notification when a device's `online` state becomes false, or when a lock's battery runs low.
 
