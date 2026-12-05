@@ -1,7 +1,7 @@
 import asyncio
 import logging
 import threading
-from collections.abc import Coroutine
+from collections.abc import Callable, Coroutine
 from concurrent.futures import Future
 from functools import partial
 from json import JSONEncoder, dumps
@@ -87,6 +87,8 @@ class Plugin(indigo.PluginBase):
         self.email = None
         self.password = None
         self.tfa_secret = None
+        self._update_handlers: dict[int, tuple[SmartRentDevice, Callable[[], None]]] = {}
+        """Update callbacks registered for each Indigo device id, so they can be removed when the device stops"""
 
         self.initialize_asyncio()
 
@@ -189,6 +191,14 @@ class Plugin(indigo.PluginBase):
         """
         return asyncio.run_coroutine_threadsafe(coro, loop=self.loop)
 
+    @staticmethod
+    async def _call_in_loop(func: Callable[[], None]) -> None:
+        """
+        Calls a synchronous function inside the asyncio thread. smartrent-py's start_updater and stop_updater are
+        synchronous but create and cancel asyncio tasks, so they must run on the event loop.
+        """
+        func()
+
     ##########################################################################
     # MARK: Device Lifecycle
     ##########################################################################
@@ -227,13 +237,10 @@ class Plugin(indigo.PluginBase):
             smartrent_device=smartrent_device,
         )
         smartrent_device.set_update_callback(update_handler)
-
-        # A hack to run the updated initialization synchronously inside the asyncio thread
-        async def _start_updater():
-            smartrent_device.start_updater()
+        self._update_handlers[device.id] = (smartrent_device, update_handler)
 
         # Configure the SmartRent device to receive live updates
-        self.run(_start_updater())
+        self.run(self._call_in_loop(smartrent_device.start_updater))
 
     def deviceStopComm(self, device):
         """
@@ -252,6 +259,17 @@ class Plugin(indigo.PluginBase):
             True or false to indicate if the device was stopped.
         """
         self.logger.debug(f"Stopping {device.name}...")
+
+        entry = self._update_handlers.pop(device.id, None)
+        if entry is None:
+            return
+
+        smartrent_device, update_handler = entry
+        smartrent_device.unset_update_callback(update_handler)
+
+        # Several Indigo devices can share one SmartRent device, so only stop its updater once nothing else uses it
+        if not any(other is smartrent_device for other, _ in self._update_handlers.values()):
+            self.run(self._call_in_loop(smartrent_device.stop_updater))
 
     def didDeviceCommPropertyChange(self, original_device, updated_device):
         """
