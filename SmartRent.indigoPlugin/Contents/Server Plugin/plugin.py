@@ -21,6 +21,12 @@ from smartrent import (
 from smartrent.device import Device as SmartRentDevice
 from smartrent.utils import InvalidAuthError
 
+SESSION_CLOSE_TIMEOUT = 5
+"""Seconds to wait for the SmartRent session to close"""
+
+SHUTDOWN_TIMEOUT = 10
+"""Seconds to wait for the asyncio thread to finish when shutting down"""
+
 SMARTRENT_INDIGO_HVAC_FAN_MODES = {
     "on": indigo.kFanMode.AlwaysOn,
     "auto": indigo.kFanMode.Auto,
@@ -84,6 +90,8 @@ class Plugin(indigo.PluginBase):
         self.loop = None
         self._async_thread = None
         self.api = None
+        self._session: aiohttp.ClientSession | None = None
+        """The SmartRent session, closed when the asyncio loop exits"""
         self.email = None
         self.password = None
         self.tfa_secret = None
@@ -114,7 +122,7 @@ class Plugin(indigo.PluginBase):
 
             self.logger.info("Connecting to SmartRent API...")
             # We need a custom session that will use our loop and custom JSON serializer to generate 2FA codes when needed
-            smartrent_session = aiohttp.ClientSession(
+            self._session = aiohttp.ClientSession(
                 loop=self.loop,
                 json_serialize=partial(dumps, cls=OTPEncoder),
                 timeout=aiohttp.ClientTimeout(total=30),
@@ -123,7 +131,7 @@ class Plugin(indigo.PluginBase):
                 async_login(
                     email=self.email,
                     password=self.password,
-                    aiohttp_session=smartrent_session,
+                    aiohttp_session=self._session,
                     tfa_token=self.tfa_token,
                 )
             )
@@ -143,13 +151,20 @@ class Plugin(indigo.PluginBase):
                 self.logger.info("Successfully connected to SmartRent API!")
             finally:
                 if self.api is None:
-                    self.run(smartrent_session.close())
+                    self.run(self._session.close())
+                    self._session = None
 
     def shutdown(self):
         """
         Called by Indigo to shut down the plugin
         """
         self.logger.debug("Stopping SmartRent...")
+
+        # Indigo normally sets this before calling shutdown, but the asyncio thread only cleans up once it is set
+        self.stopThread = True
+        self._async_thread.join(timeout=SHUTDOWN_TIMEOUT)
+        if self._async_thread.is_alive():
+            self.logger.warning("The SmartRent connection did not close in time.")
 
     ##########################################################################
     # MARK: asyncio
@@ -172,8 +187,32 @@ class Plugin(indigo.PluginBase):
                 if self.stopThread:
                     break
 
+            # The loop only runs while this coroutine does, so cleanup must happen here rather than in shutdown()
+            await self._close_session()
+
         self._async_thread = threading.Thread(target=run)
         self._async_thread.start()
+
+    async def _close_session(self) -> None:
+        """
+        Stops the remaining device updaters and closes the SmartRent session. Failures are logged and never raised,
+        so shutdown completes even when SmartRent is unreachable.
+        """
+        for smartrent_device in {id(device): device for device, _ in self._update_handlers.values()}.values():
+            try:
+                smartrent_device.stop_updater()
+            except Exception:
+                self.logger.debug("Failed to stop a SmartRent updater", exc_info=True)
+        self._update_handlers.clear()
+
+        session, self._session = self._session, None
+        if session is None:
+            return
+
+        try:
+            await asyncio.wait_for(session.close(), timeout=SESSION_CLOSE_TIMEOUT)
+        except Exception:
+            self.logger.debug("Failed to close the SmartRent session", exc_info=True)
 
     def run(self, coro: Coroutine[Any, Any, _T], description: str | None = None) -> Future[_T]:
         """
