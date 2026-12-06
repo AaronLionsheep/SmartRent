@@ -9,7 +9,13 @@ from typing import Any, TypeVar
 
 import aiohttp
 import indigo  # pyright: ignore[reportMissingImports]
-from lock_notifications import describe_notification, is_jammed
+from lock_notifications import (
+    ALARM_TYPE_DESCRIPTIONS,
+    USER_SLOT_ALARM_TYPES,
+    describe_notification,
+    is_jammed,
+    parse_notification,
+)
 from more_itertools import first
 from pyotp import TOTP
 from smartrent import (
@@ -89,6 +95,11 @@ class Plugin(indigo.PluginBase):
         self.tfa_secret = None
         self._update_handlers: dict[int, tuple[SmartRentDevice, Callable[[], None]]] = {}
         """Update callbacks registered for each Indigo device id, so they can be removed when the device stops"""
+
+        self._triggers: dict[int, Any] = {}
+        """Lock Event triggers that are currently enabled, keyed by trigger id"""
+        self._notification_counts: dict[int, int] = {}
+        """The number of notification events each Indigo lock has handled, keyed by Indigo device id"""
 
         self.initialize_asyncio()
 
@@ -243,6 +254,11 @@ class Plugin(indigo.PluginBase):
         smartrent_device = self.get_smartrent_device_for_device(device)
         if not smartrent_device:
             return
+
+        # Count notification events from here on, so the stored notification below isn't mistaken for a new one
+        if isinstance(smartrent_device, SmartRentDoorLock):
+            self._track_notification_events(smartrent_device)
+            self._notification_counts[device.id] = self._notification_event_count(smartrent_device)
 
         # Update the indigo device with the current SmartRent state
         self.update_device_from_smartrent(device=device, smartrent_device=smartrent_device)
@@ -489,7 +505,17 @@ class Plugin(indigo.PluginBase):
         can't interrupt updates for the others.
         """
         try:
+            notification_event = False
+            if isinstance(smartrent_device, SmartRentDoorLock):
+                count = self._notification_event_count(smartrent_device)
+                notification_event = count != self._notification_counts.get(device.id, count)
+                self._notification_counts[device.id] = count
+
             self.update_device_from_smartrent(device=device, smartrent_device=smartrent_device)
+
+            # Fire after the states are saved, so a trigger's actions see the lock's new state and notification
+            if notification_event and device.deviceTypeId == "lock":
+                self.fire_lock_event_triggers(device, smartrent_device.get_notification())
         except Exception:
             self.logger.exception(f"Failed to update '{device.name}' from SmartRent")
 
@@ -605,6 +631,108 @@ class Plugin(indigo.PluginBase):
         )
 
     ##########################################################################
+    # MARK: Triggers
+    ##########################################################################
+
+    def triggerStartProcessing(self, trigger):
+        """
+        Called by Indigo when a trigger is enabled or created.
+        """
+        self._triggers[trigger.id] = trigger
+
+    def triggerStopProcessing(self, trigger):
+        """
+        Called by Indigo when a trigger is disabled or deleted.
+        """
+        self._triggers.pop(trigger.id, None)
+
+    @staticmethod
+    def _track_notification_events(smartrent_device: SmartRentDoorLock):
+        """
+        Counts the notification events a SmartRent lock receives.
+
+        smartrent-py calls a device's update callbacks after every websocket event for it (locked, notifications, ...)
+        and after REST fetches that changed anything, and the callbacks get no information about which one happened.
+        The notification is stored as a plain string, so a repeated notification looks identical to the previous one.
+        ``_update_parser`` is the only place a websocket ``notifications`` event is seen, so it is wrapped to count
+        them. A callback that finds a higher count than last time carries a new notification, even a repeated one.
+        """
+        if getattr(smartrent_device, "_notification_events_tracked", False):
+            return
+
+        update_parser = smartrent_device._update_parser
+
+        def counting_update_parser(event):
+            if isinstance(event, dict) and event.get("name") == "notifications":
+                smartrent_device._notification_events = getattr(smartrent_device, "_notification_events", 0) + 1
+            return update_parser(event)
+
+        smartrent_device._update_parser = counting_update_parser
+        smartrent_device._notification_events_tracked = True
+
+    @staticmethod
+    def _notification_event_count(smartrent_device: SmartRentDevice) -> int:
+        return getattr(smartrent_device, "_notification_events", 0)
+
+    @staticmethod
+    def lock_event_matches(props, device_id: int, notification: str | None) -> bool:
+        """
+        Determines whether a notification from a lock matches the filters of a Lock Event trigger.
+        """
+        lock = props.get("lock", "any")
+        if lock not in ("any", "", None) and str(lock) != str(device_id):
+            return False
+
+        wanted_type = props.get("alarmType", "any")
+        if wanted_type in ("any", "", None):
+            return True
+
+        parsed = parse_notification(notification)
+        if parsed is None or str(parsed.alarm_type) != str(wanted_type):
+            return False
+
+        wanted_slot = str(props.get("userSlot", "")).strip()
+        if wanted_slot and parsed.alarm_type in USER_SLOT_ALARM_TYPES:
+            return parsed.alarm_level == int(wanted_slot)
+
+        return True
+
+    def fire_lock_event_triggers(self, device, notification: str | None):
+        """
+        Executes every enabled Lock Event trigger that matches a notification from a lock.
+        """
+        for trigger in list(self._triggers.values()):
+            if trigger.pluginTypeId != "lockEvent":
+                continue
+
+            try:
+                matches = self.lock_event_matches(trigger.pluginProps, device.id, notification)
+            except ValueError:
+                self.logger.error(f"Lock Event trigger '{trigger.name}' has an invalid user code slot!")
+                continue
+
+            if matches:
+                self.logger.debug(f"'{device.name}' notification {notification!r} fired trigger '{trigger.name}'")
+                indigo.trigger.execute(trigger)
+
+    def get_lock_event_locks(self, filter="", valuesDict=None, typeId="", targetId=0):
+        """
+        Gets the menu of locks for the Lock Event trigger.
+        """
+        locks = sorted(
+            ((str(lock.id), lock.name) for lock in indigo.devices.iter("self.lock")), key=lambda lock: lock[1].lower()
+        )
+        return [("any", "Any lock"), *locks]
+
+    def get_lock_event_types(self, filter="", valuesDict=None, typeId="", targetId=0):
+        """
+        Gets the menu of events for the Lock Event trigger.
+        """
+        return [("any", "Any event")] + [
+            (str(alarm_type), name) for alarm_type, name in ALARM_TYPE_DESCRIPTIONS.items()
+        ]
+
+    ##########################################################################
     # MARK: UI Validation
     ##########################################################################
 
@@ -675,6 +803,12 @@ class Plugin(indigo.PluginBase):
         :return: True or false based on the validity of the data
         """
         errors = indigo.Dict()
+
+        if typeId == "lockEvent":
+            slot = str(valuesDict.get("userSlot", "")).strip()
+            if slot and valuesDict.get("alarmType") in {str(t) for t in USER_SLOT_ALARM_TYPES}:
+                if not (slot.isascii() and slot.isdigit()):
+                    errors["userSlot"] = "The user code slot must be a whole number, 0 or greater."
 
         if len(errors) == 0:
             return True
