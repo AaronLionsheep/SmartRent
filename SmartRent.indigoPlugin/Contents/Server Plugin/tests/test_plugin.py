@@ -682,6 +682,15 @@ class TestGetSmartRentDevices:
         assert plugin.get_smartrent_devices("lock") == [(101, "SmartRent 101")]
         assert plugin.get_smartrent_devices("lock, thermostat") == [(101, "SmartRent 101"), (102, "SmartRent 102")]
 
+    @pytest.mark.parametrize("filter", ["", " ", ","])
+    def test_empty_filter_returns_all_devices(self, plugin, api, filter):
+        api.get_device_list.return_value = [
+            make_smartrent_device(DoorLock, device_id=101),
+            make_smartrent_device(Thermostat, device_id=102),
+        ]
+
+        assert plugin.get_smartrent_devices(filter) == [(101, "SmartRent 101"), (102, "SmartRent 102")]
+
     @pytest.mark.parametrize(
         ("filter", "method"),
         [
