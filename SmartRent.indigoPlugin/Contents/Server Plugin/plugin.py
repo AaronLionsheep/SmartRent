@@ -53,6 +53,13 @@ INDIGO_SMARTRENT_HVAC_MODES = {
 _T = TypeVar("_T")
 
 
+def normalize_tfa_secret(secret: str | None) -> str:
+    """
+    Strips spaces and dashes from a 2FA secret and uppercases it.
+    """
+    return (secret or "").replace(" ", "").replace("-", "").upper()
+
+
 class OTP:
     """A wrapper class to generate one-time-passcodes"""
 
@@ -105,7 +112,7 @@ class Plugin(indigo.PluginBase):
 
         self.email = self.pluginPrefs.get("email")
         self.password = self.pluginPrefs.get("password")
-        self.tfa_secret = self.pluginPrefs.get("tfa-secret")
+        self.tfa_secret = normalize_tfa_secret(self.pluginPrefs.get("tfa-secret"))
 
         # Alert when the plugin is not fully configured
         if not self.email or not self.password or not self.tfa_secret:
@@ -652,6 +659,9 @@ class Plugin(indigo.PluginBase):
         errors = indigo.Dict()
 
         # Ensure an email, password, and 2fa secret were provided
+        if "tfa-secret" in valuesDict:
+            valuesDict["tfa-secret"] = normalize_tfa_secret(valuesDict["tfa-secret"])
+
         required_fields = ["email", "password", "tfa-secret"]
         for field in required_fields:
             if len(valuesDict.get(field, "")) == 0:
@@ -784,7 +794,9 @@ class Plugin(indigo.PluginBase):
         Callback to check if the 2FA secret generates the expected code.
         """
         valuesDict["tfa-code"] = ""
-        secret = valuesDict.get("tfa-secret", "")
+        secret = normalize_tfa_secret(valuesDict.get("tfa-secret", ""))
+        if secret:
+            valuesDict["tfa-secret"] = secret
 
         errors = indigo.Dict()
         if not secret:
