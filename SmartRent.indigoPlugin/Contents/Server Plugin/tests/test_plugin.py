@@ -246,6 +246,8 @@ class TestUpdateThermostat:
             "temperatureInput1": 72,
             "hvacFanMode": indigo.kFanMode.Auto,
             "hvacOperationMode": indigo.kHvacMode.Cool,
+            "fanMode": "auto",
+            "hvacMode": "cool",
         }
 
     @pytest.mark.parametrize(
@@ -253,6 +255,7 @@ class TestUpdateThermostat:
         [
             ("cool", indigo.kHvacMode.Cool),
             ("heat", indigo.kHvacMode.Heat),
+            ("aux_heat", indigo.kHvacMode.Heat),
             ("auto", indigo.kHvacMode.HeatCool),
             ("off", indigo.kHvacMode.Off),
         ],
@@ -262,7 +265,9 @@ class TestUpdateThermostat:
 
         plugin.update_device_from_smartrent(device, self.make_thermostat(get_mode=mode))
 
-        assert state_updates(device)["hvacOperationMode"]["value"] == indigo_mode
+        updates = state_updates(device)
+        assert updates["hvacOperationMode"]["value"] == indigo_mode
+        assert updates["hvacMode"]["value"] == mode
 
     def test_heating(self, plugin):
         device = make_device("thermostat")
@@ -281,8 +286,24 @@ class TestUpdateThermostat:
         updates = state_updates(device)
         assert "hvacFanMode" not in updates
         assert "hvacOperationMode" not in updates
+        assert updates["fanMode"]["value"] == "circulate"
+        assert updates["hvacMode"]["value"] == "eco"
         assert "Unsupported fan mode from SmartRent for 'Thermostat': circulate" in caplog.messages
         assert "Unsupported HVAC mode from SmartRent for 'Thermostat': eco" in caplog.messages
+
+    def test_repeated_unsupported_modes_not_logged_again(self, plugin, caplog):
+        device = make_device("thermostat", states={"fanMode": "circulate", "hvacMode": "eco"})
+
+        plugin.update_device_from_smartrent(device, self.make_thermostat(get_fan_mode="circulate", get_mode="eco"))
+
+        assert not [message for message in caplog.messages if "Unsupported" in message]
+
+    def test_changed_unsupported_mode_logged(self, plugin, caplog):
+        device = make_device("thermostat", name="Thermostat", states={"hvacMode": "eco"})
+
+        plugin.update_device_from_smartrent(device, self.make_thermostat(get_mode="vacation"))
+
+        assert "Unsupported HVAC mode from SmartRent for 'Thermostat': vacation" in caplog.messages
 
     def test_wrong_smartrent_type(self, plugin):
         device = make_device("thermostat")

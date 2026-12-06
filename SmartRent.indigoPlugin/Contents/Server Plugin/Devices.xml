@@ -32,6 +32,16 @@
                 <TriggerLabel>Online</TriggerLabel>
                 <ControlPageLabel>Online</ControlPageLabel>
             </State>
+            <State id="hvacMode">
+                <ValueType>String</ValueType>
+                <TriggerLabel>SmartRent HVAC Mode</TriggerLabel>
+                <ControlPageLabel>SmartRent HVAC Mode</ControlPageLabel>
+            </State>
+            <State id="fanMode">
+                <ValueType>String</ValueType>
+                <TriggerLabel>SmartRent Fan Mode</TriggerLabel>
+                <ControlPageLabel>SmartRent Fan Mode</ControlPageLabel>
+            </State>
         </States>
     </Device>
 
