@@ -12,6 +12,8 @@ Pull request titles must follow [Conventional Commits](https://www.conventionalc
 
 Every pull request is also checked with [Ruff](https://docs.astral.sh/ruff/) for lint errors, import order, and formatting. Run `ruff check --fix .` and `ruff format .` before pushing; see [Linting and formatting](DEVELOPMENT.md#linting-and-formatting) for details.
 
+Pull requests that change the plugin's dependencies also check that `requirements.txt` was regenerated from `requirements.in`, and that every package installs from a pre-built wheel and imports on Apple Silicon and Intel Macs. New dependencies must provide wheels for both. See [Dependencies](DEVELOPMENT.md#dependencies) for how to add or update one.
+
 The `indigo` module only exists inside Indigo, so there are no automated tests of the plugin's behavior. Please test your change in Indigo and describe what you tested in the pull request.
 
 ## Releases
