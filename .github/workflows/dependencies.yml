@@ -1,0 +1,73 @@
+name: Dependencies
+
+# macOS runners are limited, so only check installs when the dependencies change. The weekly run catches breakage
+# that doesn't come from a lockfile change, such as a new Python release on the runners.
+on:
+  pull_request:
+    paths:
+      - "SmartRent.indigoPlugin/Contents/Server Plugin/requirements.in"
+      - "SmartRent.indigoPlugin/Contents/Server Plugin/requirements.txt"
+      - "scripts/compile-requirements.sh"
+      - ".github/workflows/dependencies.yml"
+  schedule:
+    - cron: "0 12 * * 1"
+  workflow_dispatch:
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  install:
+    name: Install Dependencies
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26, macos-26-intel]
+        python: [3.11, 3.13]
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python }}
+
+      - name: Install dependencies
+        run: pip install -r "SmartRent.indigoPlugin/Contents/Server Plugin/requirements.txt" --report install.json
+
+      # Require every package to install from a pre-built wheel. A package that stops providing one (ex: cryptography
+      # dropping Intel Mac wheels) should be investigated, and a new package without one may complicate installation.
+      - name: Audit dependencies built from source
+        run: |
+          COMPILED=$(jq '[.install[] | select(.download_info.url | endswith(".whl") | not) | .metadata.name]' install.json)
+
+          echo "Packages compiled unexpectedly: $COMPILED"
+          echo "$COMPILED" | jq -e '. == []'
+
+      - name: Import dependencies
+        run: python -c "import aiohttp, more_itertools, pyotp, smartrent"
+
+  lockfile:
+    name: Lockfile Up to Date
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+
+      # Existing pins are kept, so this only fails when requirements.in changed without regenerating requirements.txt
+      - name: Check requirements.txt matches requirements.in
+        run: |
+          scripts/compile-requirements.sh
+          git diff --exit-code

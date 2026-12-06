@@ -12,7 +12,8 @@ The plugin source lives in `SmartRent.indigoPlugin/Contents/Server Plugin/`:
 | `lock_notifications.py` | Decoding of door lock notifications (Z-Wave alarm codes) into descriptions and the jammed state. It doesn't import `indigo`, so it can be run and tested outside Indigo. |
 | `Devices.xml` | Door Lock, Thermostat, and Leak Sensor device definitions. |
 | `PluginConfig.xml` | Plugin configuration dialog. |
-| `requirements.txt` | Pinned Python dependencies. |
+| `requirements.in` | The Python packages the plugin imports directly. |
+| `requirements.txt` | Lockfile generated from `requirements.in`. Indigo installs the plugin's dependencies from it. |
 
 See the [Indigo Plugin Developer's Guide](https://www.indigodomo.com/docs/plugin_guide) for how these files fit together.
 
@@ -20,14 +21,33 @@ SmartRent communication uses [smartrent-py](https://github.com/ZacheryThomas/sma
 
 ## Local environment
 
-A [conda](https://docs.conda.io/) environment with Python 3.13, [Ruff](https://docs.astral.sh/ruff/) and [pytest](https://docs.pytest.org/) is defined in `environment.yaml`:
+A [conda](https://docs.conda.io/) environment with Python 3.13, [Ruff](https://docs.astral.sh/ruff/), [pytest](https://docs.pytest.org/), [uv](https://docs.astral.sh/uv/) and the [GitHub CLI](https://cli.github.com/) is defined in `environment.yaml`:
 
 ```sh
 conda env create -f environment.yaml
 conda activate indigo-smartrent-dev
 ```
 
+If `environment.yaml` or `requirements.txt` changes, update the environment with `conda env update -f environment.yaml --prune`.
+
 The `indigo` module is only available inside Indigo, so the plugin itself must be run and tested there.
+
+## Dependencies
+
+The plugin's dependencies are kept in two files in `SmartRent.indigoPlugin/Contents/Server Plugin/`:
+
+- `requirements.in` lists the packages the plugin imports directly, with only the version limits it needs. Indigo installs these on users' machines, so only add packages the plugin needs when it runs. Dev-only tools go in `environment.yaml` instead.
+- `requirements.txt` is a lockfile generated from `requirements.in` with `uv pip compile --universal`. It pins every package, including indirect ones, for both Apple Silicon and Intel Macs on Python 3.11 and newer.
+
+Don't edit `requirements.txt` by hand. After changing `requirements.in`, regenerate it from the repository root with [scripts/compile-requirements.sh](scripts/compile-requirements.sh). Extra arguments are passed to `uv pip compile`, for example `--upgrade-package aiohttp`:
+
+```sh
+scripts/compile-requirements.sh
+```
+
+Keep the generated header: Renovate reads the `uv pip compile` command from it to regenerate the lockfile, so the script must keep calling uv directly. Renovate opens a pull request for each new release of a package in `requirements.in` that only updates the lockfile, and a regular lockfile maintenance pull request that updates the indirect packages.
+
+The [Dependencies workflow](.github/workflows/dependencies.yml) runs on pull requests that change these files, weekly, and on demand. It checks that `requirements.txt` matches `requirements.in`, and that the dependencies install from pre-built wheels and import on Apple Silicon and Intel macOS with Python 3.11 and 3.13.
 
 ## Linting and formatting
 

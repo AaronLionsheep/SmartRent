@@ -6,6 +6,8 @@ dependencies:
   - python ~=3.13.0
   - ruff
   - pytest
+  - uv
+  - gh
   - pip
   - pip:
     - -r SmartRent.indigoPlugin/Contents/Server\ Plugin/requirements.txt
