@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.1.2](https://github.com/AaronLionsheep/SmartRent/compare/v1.1.1...v1.1.2) (2026-12-06)
+
+
+### Miscellaneous Chores
+
+* lock requirements with uv and check dependencies only when they change ([#110](https://github.com/AaronLionsheep/SmartRent/issues/110)) ([023191a](https://github.com/AaronLionsheep/SmartRent/commit/023191a802df67dc7e372ef5e47621c2fb447940))
+
 ## [1.1.1](https://github.com/AaronLionsheep/SmartRent/compare/v1.1.0...v1.1.1) (2026-12-05)
 
 
