@@ -1,8 +1,9 @@
+import asyncio
 import json
 import logging
 import time
 from concurrent.futures import Future, wait
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import indigo  # pyright: ignore[reportMissingImports]
 import pytest
@@ -73,6 +74,68 @@ class TestStartup:
 
         assert "The email, password, and 2FA secrets are not configured!" in caplog.messages
         assert plugin.api is None
+
+
+class TestShutdown:
+    @pytest.fixture()
+    def session(self, plugin):
+        plugin._session = MagicMock()
+        plugin._session.close = AsyncMock()
+        return plugin._session
+
+    def test_session_closed_when_loop_exits(self, plugin, session):
+        plugin.stopThread = True
+        plugin._async_thread.join(timeout=5)
+
+        assert not plugin._async_thread.is_alive()
+        session.close.assert_awaited_once()
+        assert plugin._session is None
+
+    def test_shutdown_joins_thread_and_closes_session(self, plugin, session):
+        plugin.shutdown()
+
+        assert not plugin._async_thread.is_alive()
+        session.close.assert_awaited_once()
+
+    def test_remaining_updaters_stopped(self, plugin, session):
+        lock = make_smartrent_device(DoorLock)
+        plugin._update_handlers = {1: (lock, lambda: None), 2: (lock, lambda: None)}
+
+        plugin.shutdown()
+
+        lock.stop_updater.assert_called_once()
+        assert plugin._update_handlers == {}
+
+    def test_close_error_does_not_block_shutdown(self, plugin, session):
+        session.close.side_effect = RuntimeError("unreachable")
+
+        plugin.shutdown()
+
+        assert not plugin._async_thread.is_alive()
+
+    def test_close_timeout_does_not_block_shutdown(self, plugin, session, monkeypatch):
+        async def hang():
+            await asyncio.sleep(60)
+
+        session.close = hang
+        monkeypatch.setattr("plugin.SESSION_CLOSE_TIMEOUT", 0.1)
+
+        plugin.shutdown()
+
+        assert not plugin._async_thread.is_alive()
+
+    def test_without_session(self, plugin):
+        plugin.shutdown()
+
+        assert not plugin._async_thread.is_alive()
+
+    def test_slow_thread_warns(self, plugin, caplog, monkeypatch):
+        monkeypatch.setattr(plugin, "_async_thread", MagicMock(is_alive=lambda: True))
+
+        plugin.shutdown()
+
+        assert "The SmartRent connection did not close in time." in caplog.messages
+        plugin._async_thread = None
 
 
 class TestLogFailure:
