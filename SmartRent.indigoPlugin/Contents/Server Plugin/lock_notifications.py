@@ -48,7 +48,7 @@ _ALARM_LEVEL_DETAILS = {
 }
 """Descriptions of alarm levels for alarm types where the level describes how the event happened"""
 
-_USER_SLOT_ALARM_TYPES = frozenset({18, 19, 33, 112, 113, 131, 132})
+USER_SLOT_ALARM_TYPES = frozenset({18, 19, 33, 112, 113, 131, 132})
 """Alarm types where the level is a user code slot"""
 
 
@@ -83,7 +83,7 @@ def describe_notification(notification: str | None) -> str:
     alarm_type, level = parsed
     description = ALARM_TYPE_DESCRIPTIONS[alarm_type]
 
-    if alarm_type in _USER_SLOT_ALARM_TYPES:
+    if alarm_type in USER_SLOT_ALARM_TYPES:
         if level == 0 and alarm_type in (18, 19):
             detail = "master code"
         elif level == 0 and alarm_type == 33:
