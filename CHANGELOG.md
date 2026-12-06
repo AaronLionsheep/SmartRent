@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.1.3](https://github.com/AaronLionsheep/SmartRent/compare/v1.1.2...v1.1.3) (2026-12-06)
+
+
+### Bug Fixes
+
+* don't report unknown leak sensor state as Dry ([#128](https://github.com/AaronLionsheep/SmartRent/issues/128)) ([1e6b316](https://github.com/AaronLionsheep/SmartRent/commit/1e6b3165bcab499c1d6c9aa73071c7e0c35162eb))
+* support aux_heat mode and log unmapped thermostat values once ([#129](https://github.com/AaronLionsheep/SmartRent/issues/129)) ([578883d](https://github.com/AaronLionsheep/SmartRent/commit/578883d88c36035797e1d7dd6d6f2e5e89e64f58))
+
+
+### Miscellaneous Chores
+
+* **deps:** update dependency python to 3.15 ([#113](https://github.com/AaronLionsheep/SmartRent/issues/113)) ([ebcab03](https://github.com/AaronLionsheep/SmartRent/commit/ebcab03769a29888d5b3b9fda394220c6b2b546f))
+
 ## [1.1.2](https://github.com/AaronLionsheep/SmartRent/compare/v1.1.1...v1.1.2) (2026-12-06)
 
 
