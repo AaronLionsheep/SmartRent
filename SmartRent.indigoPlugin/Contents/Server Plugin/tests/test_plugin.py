@@ -565,6 +565,20 @@ class TestValidatePrefsConfigUi:
         assert is_valid is False
         assert errors["tfa-secret"].startswith("Invalid 2FA secret: ")
 
+    @pytest.mark.parametrize(
+        "secret",
+        [
+            "abcd efgh ijkl mnop qrst uvwx yz23 4567",
+            "ABCD-EFGH-IJKL-MNOP-QRST-UVWX-YZ23-4567",
+            "abcd-efgh ijkl-mnop qrst-uvwx yz23-4567",
+        ],
+    )
+    def test_tfa_secret_normalized(self, plugin, secret):
+        values = self.values(**{"tfa-secret": secret})
+
+        assert plugin.validatePrefsConfigUi(values) is True
+        assert values["tfa-secret"] == "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"
+
 
 class TestValidateOtherConfigUi:
     @pytest.mark.parametrize("smartrent_device", ["", "-1"])
@@ -652,6 +666,15 @@ class TestGenerate2faCode:
         values = plugin.generate_2fa_code(indigo.Dict({"tfa-secret": SECRET}))
 
         assert values["tfa-code"] == TOTP(SECRET).now()
+
+    @pytest.mark.parametrize(
+        "secret", ["abcd efgh ijkl mnop qrst uvwx yz23 4567", "ABCD-EFGH-IJKL-MNOP-QRST-UVWX-YZ23-4567"]
+    )
+    def test_unnormalized_secret(self, plugin, secret):
+        values = plugin.generate_2fa_code(indigo.Dict({"tfa-secret": secret}))
+
+        assert values["tfa-secret"] == "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"
+        assert values["tfa-code"] == TOTP("ABCDEFGHIJKLMNOPQRSTUVWXYZ234567").now()
 
     def test_missing_secret(self, plugin):
         values, errors = plugin.generate_2fa_code(indigo.Dict({"tfa-code": "123456"}))
