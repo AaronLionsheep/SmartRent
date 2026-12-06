@@ -311,6 +311,20 @@ class TestUpdateLeakSensor:
         assert updates["batteryLevel"]["value"] == 60
         device.updateStateImageOnServer.assert_called_once_with(image)
 
+    @pytest.mark.parametrize("previous", [None, True, False])
+    def test_unknown_state(self, plugin, previous):
+        states = {} if previous is None else {"onOffState": previous}
+        device = make_device("leakSensor", states=states)
+        sensor = make_smartrent_device(LeakSensor, get_active=None, get_battery_level=60)
+
+        plugin.update_device_from_smartrent(device, sensor)
+
+        updates = state_updates(device)
+        assert updates["onOffState"] == {"key": "onOffState", "value": bool(previous), "uiValue": "Unknown"}
+        assert updates["batteryLevel"]["value"] == 60
+        assert updates["online"]["value"] is True
+        device.updateStateImageOnServer.assert_called_once_with(indigo.kStateImageSel.NoImage)
+
     def test_wrong_smartrent_type(self, plugin):
         device = make_device("leakSensor")
 

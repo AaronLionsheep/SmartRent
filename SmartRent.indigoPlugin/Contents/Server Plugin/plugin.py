@@ -585,15 +585,17 @@ class Plugin(indigo.PluginBase):
                 )
                 return
 
-            leak_detected = bool(smartrent_device.get_active())
             state_updates["batteryLevel"] = smartrent_device.get_battery_level()
-            state_updates["onOffState"] = leak_detected
-            ui_values["onOffState"] = "Leak" if leak_detected else "Dry"
-
-            if leak_detected:
-                device.updateStateImageOnServer(indigo.kStateImageSel.SensorTripped)
-            else:
-                device.updateStateImageOnServer(indigo.kStateImageSel.SensorOff)
+            self.update_binary_sensor_state(
+                device,
+                smartrent_device.get_active(),
+                state_updates,
+                ui_values,
+                active_ui_value="Leak",
+                inactive_ui_value="Dry",
+                active_image=indigo.kStateImageSel.SensorTripped,
+                inactive_image=indigo.kStateImageSel.SensorOff,
+            )
 
         device.updateStatesOnServer(
             [
@@ -603,6 +605,35 @@ class Plugin(indigo.PluginBase):
                 for key, value in state_updates.items()
             ]
         )
+
+    def update_binary_sensor_state(
+        self,
+        device,
+        active,
+        state_updates,
+        ui_values,
+        active_ui_value,
+        inactive_ui_value,
+        active_image,
+        inactive_image,
+    ):
+        """
+        Queues the `onOffState` update of a binary sensor (ex: leak, motion) and sets its state image.
+
+        SmartRent reports None until a sensor's state is known. That is shown as "Unknown" with no state image instead
+        of as inactive, since a false "Dry" or "No Motion" would be misleading. Indigo ties a UI value to a state value,
+        so `onOffState` is re-sent with its current value (False if it never had one) rather than a guessed one.
+        """
+        if active is None:
+            state_updates["onOffState"] = bool(device.states.get("onOffState", False))
+            ui_values["onOffState"] = "Unknown"
+            device.updateStateImageOnServer(indigo.kStateImageSel.NoImage)
+            return
+
+        active = bool(active)
+        state_updates["onOffState"] = active
+        ui_values["onOffState"] = active_ui_value if active else inactive_ui_value
+        device.updateStateImageOnServer(active_image if active else inactive_image)
 
     ##########################################################################
     # MARK: UI Validation
