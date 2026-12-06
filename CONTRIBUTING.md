@@ -14,7 +14,7 @@ Every pull request is also checked with [Ruff](https://docs.astral.sh/ruff/) for
 
 Pull requests that change the plugin's dependencies also check that `requirements.txt` was regenerated from `requirements.in`, and that every package installs from a pre-built wheel and imports on Apple Silicon and Intel Macs. New dependencies must provide wheels for both. See [Dependencies](DEVELOPMENT.md#dependencies) for how to add or update one.
 
-The `indigo` module only exists inside Indigo, so there are no automated tests of the plugin's behavior. Please test your change in Indigo and describe what you tested in the pull request.
+Every pull request also runs the unit tests. Add or update tests for the behavior you change, and run `pytest` before pushing; see [Testing](DEVELOPMENT.md#testing) for details. The tests use a mocked Indigo server, so please also test your change in Indigo and describe what you tested in the pull request.
 
 ## Releases
 

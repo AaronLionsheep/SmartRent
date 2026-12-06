@@ -5,9 +5,11 @@ channels:
 dependencies:
   - python ~=3.13.0
   - ruff
-  - pytest
+  - pytest >=9
+  - pytest-cov
   - uv
   - gh
   - pip
   - pip:
     - -r SmartRent.indigoPlugin/Contents/Server\ Plugin/requirements.txt
+    - git+https://github.com/AaronLionsheep/pytest-indigo.git@0.3.0

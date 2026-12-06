@@ -14,6 +14,7 @@ The plugin source lives in `SmartRent.indigoPlugin/Contents/Server Plugin/`:
 | `PluginConfig.xml` | Plugin configuration dialog. |
 | `requirements.in` | The Python packages the plugin imports directly. |
 | `requirements.txt` | Lockfile generated from `requirements.in`. Indigo installs the plugin's dependencies from it. |
+| `conftest.py`, `tests/` | Unit tests, see [Testing](#testing). |
 
 See the [Indigo Plugin Developer's Guide](https://www.indigodomo.com/docs/plugin_guide) for how these files fit together.
 
@@ -21,7 +22,7 @@ SmartRent communication uses [smartrent-py](https://github.com/ZacheryThomas/sma
 
 ## Local environment
 
-A [conda](https://docs.conda.io/) environment with Python 3.13, [Ruff](https://docs.astral.sh/ruff/), [pytest](https://docs.pytest.org/), [uv](https://docs.astral.sh/uv/) and the [GitHub CLI](https://cli.github.com/) is defined in `environment.yaml`:
+A [conda](https://docs.conda.io/) environment with Python 3.13, [Ruff](https://docs.astral.sh/ruff/), [pytest](https://docs.pytest.org/) with [pytest-indigo](https://github.com/AaronLionsheep/pytest-indigo), [uv](https://docs.astral.sh/uv/) and the [GitHub CLI](https://cli.github.com/) is defined in `environment.yaml`:
 
 ```sh
 conda env create -f environment.yaml
@@ -30,7 +31,26 @@ conda activate indigo-smartrent-dev
 
 If `environment.yaml` or `requirements.txt` changes, update the environment with `conda env update -f environment.yaml --prune`.
 
-The `indigo` module is only available inside Indigo, so the plugin itself must be run and tested there.
+The real `indigo` module is only available inside Indigo, so the unit tests use a mocked one (see [Testing](#testing)). Test changes in Indigo as well.
+
+## Testing
+
+The unit tests live in `SmartRent.indigoPlugin/Contents/Server Plugin/tests/`. They use [pytest-indigo](https://github.com/AaronLionsheep/pytest-indigo), which replaces the `indigo` module with a mock and loads `plugin.py` the way Indigo does. Run them from the repository root:
+
+```sh
+pytest
+```
+
+The settings are in [`pytest.toml`](pytest.toml), which also reports coverage of the plugin's code.
+
+- Tests that need a plugin instance take the `plugin` fixture, which creates a new `Plugin` for each test. Use the `@pytest.mark.indigo_plugin_prefs({...})` mark to set its preferences.
+- SmartRent devices and the API are replaced with `unittest.mock` objects. Create devices with `MagicMock(spec=DoorLock)` (or `Thermostat`, `LeakSensor`) so the plugin's `isinstance` checks pass and the `async_*` methods can be awaited.
+- Indigo devices are `MagicMock`s too, so tests can check the state updates the plugin sends.
+- Coroutines the plugin submits with `run` go to its real asyncio thread. Take the `submitted` fixture, then call `wait(submitted)` before checking what they did.
+
+[`conftest.py`](SmartRent.indigoPlugin/Contents/Server%20Plugin/conftest.py) also stops each plugin's asyncio thread after its test, so pytest can exit.
+
+The [Test workflow](.github/workflows/test.yml) runs the tests on every pull request with Python 3.11 and 3.13, and reports coverage of the changed lines.
 
 ## Dependencies
 

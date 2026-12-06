@@ -1,0 +1,708 @@
+import json
+import logging
+import time
+from concurrent.futures import Future, wait
+from unittest.mock import MagicMock
+
+import indigo  # pyright: ignore[reportMissingImports]
+import pytest
+from plugin import OTP, OTPEncoder
+from pyotp import TOTP
+from smartrent import DoorLock, LeakSensor, Thermostat
+
+SECRET = "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP"
+"""A valid base32 2FA secret"""
+
+
+def make_device(type_id="lock", smartrent_id="101", states=None, **attrs):
+    """An Indigo device that records the state updates made to it."""
+    device = MagicMock()
+    device.id = attrs.pop("id", 1)
+    device.name = attrs.pop("name", "Front Door")
+    device.deviceTypeId = type_id
+    device.pluginProps = {"smartrent-device": smartrent_id}
+    device.states = states or {}
+    for key, value in attrs.items():
+        setattr(device, key, value)
+    return device
+
+
+def make_smartrent_device(cls, device_id=101, **getters):
+    """A SmartRent device of the given class, whose getters (ex: get_locked=True) return the given values."""
+    smartrent_device = MagicMock(spec=cls)
+    smartrent_device._device_id = device_id
+    smartrent_device.get_name.return_value = f"SmartRent {device_id}"
+    smartrent_device.get_online.return_value = True
+
+    # Getters that aren't given return None, as smartrent-py does before a device's state is known
+    defaults = {name: None for name in dir(cls) if name.startswith("get_") and name not in ("get_name", "get_online")}
+    for name, value in (defaults | getters).items():
+        getattr(smartrent_device, name).return_value = value
+    return smartrent_device
+
+
+def state_updates(device) -> dict:
+    """The states sent with updateStatesOnServer, keyed by state id."""
+    return {state["key"]: state for state in device.updateStatesOnServer.call_args.args[0]}
+
+
+@pytest.fixture()
+def api(plugin):
+    """A connected SmartRent API with no devices."""
+    plugin.api = MagicMock()
+    plugin.api.get_device_list.return_value = []
+    return plugin.api
+
+
+class TestOTP:
+    def test_str_is_current_code(self):
+        assert str(OTP(SECRET)) == TOTP(SECRET).now()
+
+    def test_encoder_generates_code(self):
+        """The 2FA code is generated when the login request is sent, so it is never stale"""
+        assert json.loads(json.dumps({"token": OTP(SECRET)}, cls=OTPEncoder)) == {"token": TOTP(SECRET).now()}
+
+    def test_encoder_rejects_other_objects(self):
+        with pytest.raises(TypeError):
+            json.dumps({"value": object()}, cls=OTPEncoder)
+
+
+class TestStartup:
+    def test_missing_credentials(self, plugin, caplog):
+        plugin.startup()
+
+        assert "The email, password, and 2FA secrets are not configured!" in caplog.messages
+        assert plugin.api is None
+
+
+class TestLogFailure:
+    def test_exception_logged(self, plugin, caplog):
+        future = Future()
+        future.set_exception(RuntimeError("boom"))
+
+        plugin._log_failure("lock 'Front Door'", future)
+
+        assert caplog.records[-1].levelno == logging.ERROR
+        assert caplog.records[-1].message == "Failed to lock 'Front Door': boom"
+
+    def test_success_not_logged(self, plugin, caplog):
+        future = Future()
+        future.set_result(None)
+        caplog.clear()
+
+        plugin._log_failure("lock 'Front Door'", future)
+
+        assert caplog.records == []
+
+    def test_cancelled_not_logged(self, plugin, caplog):
+        future = Future()
+        future.cancel()
+        caplog.clear()
+
+        plugin._log_failure("lock 'Front Door'", future)
+
+        assert caplog.records == []
+
+    def test_run_logs_failure(self, plugin, caplog):
+        async def fail():
+            raise RuntimeError("boom")
+
+        future = plugin.run(fail(), description="lock 'Front Door'")
+        wait([future], timeout=5)
+
+        # The callback runs on the asyncio thread just after the future completes
+        for _ in range(50):
+            if "Failed to lock 'Front Door': boom" in caplog.messages:
+                break
+            time.sleep(0.1)
+        assert "Failed to lock 'Front Door': boom" in caplog.messages
+
+
+class TestGetSmartRentDeviceForDevice:
+    def test_not_connected(self, plugin, caplog):
+        assert plugin.get_smartrent_device_for_device(make_device()) is None
+        assert "Can't reach 'Front Door': not connected to SmartRent." in caplog.messages
+
+    def test_found(self, plugin, api):
+        lock = make_smartrent_device(DoorLock, device_id=101)
+        api.get_device_list.return_value = [make_smartrent_device(DoorLock, device_id=100), lock]
+
+        assert plugin.get_smartrent_device_for_device(make_device(smartrent_id="101")) is lock
+
+    @pytest.mark.parametrize("smartrent_id", ["999", "", "-1", "abc"])
+    def test_not_found(self, plugin, api, caplog, smartrent_id):
+        api.get_device_list.return_value = [make_smartrent_device(DoorLock, device_id=101)]
+
+        assert plugin.get_smartrent_device_for_device(make_device(smartrent_id=smartrent_id)) is None
+        assert "No SmartRent device linked to 'Front Door'!" in caplog.messages
+
+
+class TestUpdateLock:
+    def test_locked(self, plugin):
+        device = make_device("lock")
+        lock = make_smartrent_device(DoorLock, get_locked=True, get_battery_level=80, get_notification=None)
+
+        plugin.update_device_from_smartrent(device, lock)
+
+        assert state_updates(device) == {
+            "online": {"key": "online", "value": True},
+            "batteryLevel": {"key": "batteryLevel", "value": 80},
+            "onOffState": {"key": "onOffState", "value": True},
+            "lastNotification": {"key": "lastNotification", "value": "", "uiValue": ""},
+            "lastNotificationDescription": {"key": "lastNotificationDescription", "value": ""},
+            "jammed": {"key": "jammed", "value": False},
+        }
+        device.updateStateImageOnServer.assert_called_once_with(indigo.kStateImageSel.Locked)
+        device.updateStateOnServer.assert_called_once_with("lockStatus", "locked", uiValue="Locked")
+
+    def test_unlocked(self, plugin):
+        device = make_device("lock")
+        lock = make_smartrent_device(DoorLock, get_locked=False, get_notification="ALARM_TYPE_22_LEVEL_1")
+
+        plugin.update_device_from_smartrent(device, lock)
+
+        assert state_updates(device)["onOffState"]["value"] is False
+        device.updateStateImageOnServer.assert_called_once_with(indigo.kStateImageSel.Unlocked)
+        device.updateStateOnServer.assert_called_once_with("lockStatus", "unlocked", uiValue="Unlocked")
+
+    def test_notification_described(self, plugin):
+        device = make_device("lock")
+        lock = make_smartrent_device(DoorLock, get_locked=True, get_notification="ALARM_TYPE_21_LEVEL_1")
+
+        plugin.update_device_from_smartrent(device, lock)
+
+        updates = state_updates(device)
+        assert updates["lastNotification"] == {
+            "key": "lastNotification",
+            "value": "ALARM_TYPE_21_LEVEL_1",
+            "uiValue": "Locked manually (key or thumb turn)",
+        }
+        assert updates["lastNotificationDescription"]["value"] == "Locked manually (key or thumb turn)"
+
+    def test_jam_warns(self, plugin, caplog):
+        device = make_device("lock", states={"jammed": False})
+        lock = make_smartrent_device(DoorLock, get_locked=False, get_notification="ALARM_TYPE_9_LEVEL_1")
+
+        plugin.update_device_from_smartrent(device, lock)
+
+        assert state_updates(device)["jammed"]["value"] is True
+        assert "'Front Door' is jammed: Deadbolt jammed (while locking)" in caplog.messages
+
+    def test_still_jammed_does_not_warn_again(self, plugin, caplog):
+        device = make_device("lock", states={"jammed": True, "lastNotification": "ALARM_TYPE_9_LEVEL_1"})
+        lock = make_smartrent_device(DoorLock, get_locked=False, get_notification="ALARM_TYPE_9_LEVEL_1")
+
+        plugin.update_device_from_smartrent(device, lock)
+
+        assert state_updates(device)["jammed"]["value"] is True
+        assert not any("is jammed" in message for message in caplog.messages)
+
+    def test_lock_operation_clears_jam(self, plugin):
+        device = make_device("lock", states={"jammed": True})
+        lock = make_smartrent_device(DoorLock, get_locked=True, get_notification="ALARM_TYPE_24_LEVEL_1")
+
+        plugin.update_device_from_smartrent(device, lock)
+
+        assert state_updates(device)["jammed"]["value"] is False
+
+    def test_wrong_smartrent_type(self, plugin, caplog):
+        device = make_device("lock")
+
+        plugin.update_device_from_smartrent(device, make_smartrent_device(Thermostat))
+
+        device.updateStatesOnServer.assert_not_called()
+        assert (
+            "The SmartRent device associated with 'Front Door' was not found to be a SmartRent Door Lock!"
+            in caplog.messages
+        )
+
+
+class TestUpdateThermostat:
+    @staticmethod
+    def make_thermostat(**getters):
+        values = {
+            "get_current_humidity": 45,
+            "get_operating_state": "cooling",
+            "get_cooling_setpoint": 74,
+            "get_heating_setpoint": 68,
+            "get_current_temp": 72,
+            "get_fan_mode": "auto",
+            "get_mode": "cool",
+        }
+        return make_smartrent_device(Thermostat, **(values | getters))
+
+    def test_states(self, plugin):
+        device = make_device("thermostat", name="Thermostat")
+
+        plugin.update_device_from_smartrent(device, self.make_thermostat())
+
+        assert {key: state["value"] for key, state in state_updates(device).items()} == {
+            "online": True,
+            "humidityInput1": 45,
+            "hvacCoolerIsOn": True,
+            "hvacHeaterIsOn": False,
+            "setpointCool": 74,
+            "setpointHeat": 68,
+            "temperatureInput1": 72,
+            "hvacFanMode": indigo.kFanMode.Auto,
+            "hvacOperationMode": indigo.kHvacMode.Cool,
+        }
+
+    @pytest.mark.parametrize(
+        ("mode", "indigo_mode"),
+        [
+            ("cool", indigo.kHvacMode.Cool),
+            ("heat", indigo.kHvacMode.Heat),
+            ("auto", indigo.kHvacMode.HeatCool),
+            ("off", indigo.kHvacMode.Off),
+        ],
+    )
+    def test_hvac_modes(self, plugin, mode, indigo_mode):
+        device = make_device("thermostat")
+
+        plugin.update_device_from_smartrent(device, self.make_thermostat(get_mode=mode))
+
+        assert state_updates(device)["hvacOperationMode"]["value"] == indigo_mode
+
+    def test_heating(self, plugin):
+        device = make_device("thermostat")
+
+        plugin.update_device_from_smartrent(device, self.make_thermostat(get_operating_state="heating"))
+
+        updates = state_updates(device)
+        assert updates["hvacHeaterIsOn"]["value"] is True
+        assert updates["hvacCoolerIsOn"]["value"] is False
+
+    def test_unsupported_modes_not_updated(self, plugin, caplog):
+        device = make_device("thermostat", name="Thermostat")
+
+        plugin.update_device_from_smartrent(device, self.make_thermostat(get_fan_mode="circulate", get_mode="eco"))
+
+        updates = state_updates(device)
+        assert "hvacFanMode" not in updates
+        assert "hvacOperationMode" not in updates
+        assert "Unsupported fan mode from SmartRent for 'Thermostat': circulate" in caplog.messages
+        assert "Unsupported HVAC mode from SmartRent for 'Thermostat': eco" in caplog.messages
+
+    def test_wrong_smartrent_type(self, plugin):
+        device = make_device("thermostat")
+
+        plugin.update_device_from_smartrent(device, make_smartrent_device(DoorLock))
+
+        device.updateStatesOnServer.assert_not_called()
+
+
+class TestUpdateLeakSensor:
+    @pytest.mark.parametrize(
+        ("active", "ui_value", "image"),
+        [
+            (True, "Leak", indigo.kStateImageSel.SensorTripped),
+            (False, "Dry", indigo.kStateImageSel.SensorOff),
+        ],
+    )
+    def test_states(self, plugin, active, ui_value, image):
+        device = make_device("leakSensor")
+        sensor = make_smartrent_device(LeakSensor, get_active=active, get_battery_level=60)
+
+        plugin.update_device_from_smartrent(device, sensor)
+
+        updates = state_updates(device)
+        assert updates["onOffState"] == {"key": "onOffState", "value": active, "uiValue": ui_value}
+        assert updates["batteryLevel"]["value"] == 60
+        device.updateStateImageOnServer.assert_called_once_with(image)
+
+    def test_wrong_smartrent_type(self, plugin):
+        device = make_device("leakSensor")
+
+        plugin.update_device_from_smartrent(device, make_smartrent_device(DoorLock))
+
+        device.updateStatesOnServer.assert_not_called()
+
+
+class TestUpdateDeviceFromSmartRent:
+    def test_looks_up_smartrent_device(self, plugin, api):
+        api.get_device_list.return_value = [make_smartrent_device(DoorLock, device_id=101, get_locked=True)]
+        device = make_device("lock", smartrent_id="101")
+
+        plugin.update_device_from_smartrent(device)
+
+        assert state_updates(device)["onOffState"]["value"] is True
+
+    def test_no_smartrent_device(self, plugin, api):
+        device = make_device("lock", smartrent_id="999")
+
+        plugin.update_device_from_smartrent(device)
+
+        device.updateStatesOnServer.assert_not_called()
+
+    def test_live_update_errors_logged(self, plugin, caplog):
+        """An exception would make smartrent-py reconnect its websocket for every device"""
+        device = make_device("lock")
+        device.updateStatesOnServer.side_effect = RuntimeError("boom")
+
+        plugin.handle_smartrent_update(device, make_smartrent_device(DoorLock, get_locked=True))
+
+        assert "Failed to update 'Front Door' from SmartRent" in caplog.messages
+
+
+class TestDeviceComm:
+    def test_start_registers_updates(self, plugin, api, submitted):
+        lock = make_smartrent_device(DoorLock, device_id=101, get_locked=True)
+        api.get_device_list.return_value = [lock]
+        device = make_device("lock", smartrent_id="101")
+
+        plugin.deviceStartComm(device)
+        wait(submitted, timeout=5)
+
+        device.stateListOrDisplayStateIdChanged.assert_called_once()
+        device.updateStatesOnServer.assert_called_once()
+        lock.set_update_callback.assert_called_once()
+        lock.start_updater.assert_called_once()
+
+        # The registered callback updates this Indigo device
+        callback = lock.set_update_callback.call_args.args[0]
+        callback()
+        assert device.updateStatesOnServer.call_count == 2
+
+    def test_start_without_smartrent_device(self, plugin, api, submitted):
+        device = make_device("lock", smartrent_id="999")
+
+        plugin.deviceStartComm(device)
+
+        assert submitted == []
+        assert plugin._update_handlers == {}
+
+    def test_stop_removes_updates(self, plugin, api, submitted):
+        lock = make_smartrent_device(DoorLock, device_id=101, get_locked=True)
+        api.get_device_list.return_value = [lock]
+        device = make_device("lock", smartrent_id="101")
+        plugin.deviceStartComm(device)
+        callback = lock.set_update_callback.call_args.args[0]
+
+        plugin.deviceStopComm(device)
+        wait(submitted, timeout=5)
+
+        lock.unset_update_callback.assert_called_once_with(callback)
+        lock.stop_updater.assert_called_once()
+        assert plugin._update_handlers == {}
+
+    def test_stop_keeps_shared_updater(self, plugin, api, submitted):
+        """Several Indigo devices can use one SmartRent device"""
+        lock = make_smartrent_device(DoorLock, device_id=101, get_locked=True)
+        api.get_device_list.return_value = [lock]
+        first, second = make_device("lock", id=1), make_device("lock", id=2)
+        plugin.deviceStartComm(first)
+        plugin.deviceStartComm(second)
+
+        plugin.deviceStopComm(first)
+        wait(submitted, timeout=5)
+        lock.stop_updater.assert_not_called()
+
+        plugin.deviceStopComm(second)
+        wait(submitted, timeout=5)
+        lock.stop_updater.assert_called_once()
+
+    def test_stop_unknown_device(self, plugin, submitted):
+        plugin.deviceStopComm(make_device())
+
+        assert submitted == []
+
+    @pytest.mark.parametrize(("original", "updated", "changed"), [("101", "101", False), ("101", "102", True)])
+    def test_comm_property_change(self, plugin, original, updated, changed):
+        assert (
+            plugin.didDeviceCommPropertyChange(make_device(smartrent_id=original), make_device(smartrent_id=updated))
+            is changed
+        )
+
+
+class TestActionControlDevice:
+    @pytest.fixture()
+    def lock(self, api):
+        lock = make_smartrent_device(DoorLock, device_id=101)
+        api.get_device_list.return_value = [lock]
+        return lock
+
+    @pytest.mark.parametrize(("device_action", "locked"), [("Lock", True), ("Unlock", False)])
+    def test_lock_and_unlock(self, plugin, lock, submitted, device_action, locked):
+        action = MagicMock(deviceAction=getattr(indigo.kDeviceAction, device_action))
+
+        plugin.actionControlDevice(action, make_device("lock"))
+        wait(submitted, timeout=5)
+
+        lock.async_set_locked.assert_awaited_once_with(locked)
+
+    def test_wrong_smartrent_type(self, plugin, api, submitted, caplog):
+        api.get_device_list.return_value = [make_smartrent_device(Thermostat, device_id=101)]
+
+        plugin.actionControlDevice(MagicMock(deviceAction=indigo.kDeviceAction.Lock), make_device("lock"))
+
+        assert submitted == []
+        assert (
+            "The SmartRent device associated with 'Front Door' was not found to be a SmartRent Door Lock!"
+            in caplog.messages
+        )
+
+    def test_no_smartrent_device(self, plugin, api, submitted):
+        plugin.actionControlDevice(MagicMock(deviceAction=indigo.kDeviceAction.Lock), make_device("lock"))
+
+        assert submitted == []
+
+    def test_request_status(self, plugin, lock, submitted):
+        action = MagicMock(deviceAction=indigo.kUniversalAction.RequestStatus)
+
+        plugin.actionControlUniversal(action, make_device("lock"))
+        wait(submitted, timeout=5)
+
+        lock._async_fetch_state.assert_awaited_once()
+
+
+class TestActionControlThermostat:
+    @pytest.fixture()
+    def thermostat(self, api):
+        thermostat = make_smartrent_device(Thermostat, device_id=101)
+        api.get_device_list.return_value = [thermostat]
+        return thermostat
+
+    @staticmethod
+    def act(plugin, thermostat_action, **attrs):
+        action = MagicMock(thermostatAction=getattr(indigo.kThermostatAction, thermostat_action), **attrs)
+        device = make_device("thermostat", coolSetpoint=75, heatSetpoint=68)
+        plugin.actionControlThermostat(action, device)
+
+    @pytest.mark.parametrize(
+        ("indigo_mode", "mode"),
+        [
+            (indigo.kHvacMode.Cool, "cool"),
+            (indigo.kHvacMode.Heat, "heat"),
+            (indigo.kHvacMode.HeatCool, "auto"),
+            (indigo.kHvacMode.Off, "off"),
+        ],
+    )
+    def test_set_hvac_mode(self, plugin, thermostat, submitted, indigo_mode, mode):
+        self.act(plugin, "SetHvacMode", actionMode=indigo_mode)
+        wait(submitted, timeout=5)
+
+        thermostat.async_set_mode.assert_awaited_once_with(mode)
+
+    def test_unsupported_hvac_mode(self, plugin, thermostat, submitted, caplog):
+        self.act(plugin, "SetHvacMode", actionMode=indigo.kHvacMode.ProgramHeatCool)
+
+        assert submitted == []
+        assert f"Unsupported Hvac mode: {indigo.kHvacMode.ProgramHeatCool}" in caplog.messages
+
+    @pytest.mark.parametrize(
+        ("indigo_mode", "mode"), [(indigo.kFanMode.AlwaysOn, "on"), (indigo.kFanMode.Auto, "auto")]
+    )
+    def test_set_fan_mode(self, plugin, thermostat, submitted, indigo_mode, mode):
+        self.act(plugin, "SetFanMode", actionMode=indigo_mode)
+        wait(submitted, timeout=5)
+
+        thermostat.async_set_fan_mode.assert_awaited_once_with(mode)
+
+    def test_unsupported_fan_mode(self, plugin, thermostat, submitted, caplog):
+        self.act(plugin, "SetFanMode", actionMode=99)
+
+        assert submitted == []
+        assert "Unsupported fan mode: 99" in caplog.messages
+
+    @pytest.mark.parametrize(
+        ("thermostat_action", "method", "value"),
+        [
+            ("SetCoolSetpoint", "async_set_cooling_setpoint", 2),
+            ("SetHeatSetpoint", "async_set_heating_setpoint", 2),
+            ("DecreaseCoolSetpoint", "async_set_cooling_setpoint", 73),
+            ("IncreaseCoolSetpoint", "async_set_cooling_setpoint", 77),
+            ("DecreaseHeatSetpoint", "async_set_heating_setpoint", 66),
+            ("IncreaseHeatSetpoint", "async_set_heating_setpoint", 70),
+        ],
+    )
+    def test_setpoints(self, plugin, thermostat, submitted, thermostat_action, method, value):
+        """Set actions use the action value; increase and decrease change the device's setpoint (75 cool, 68 heat)"""
+        self.act(plugin, thermostat_action, actionValue=2)
+        wait(submitted, timeout=5)
+
+        getattr(thermostat, method).assert_awaited_once_with(value)
+
+    def test_wrong_smartrent_type(self, plugin, api, submitted, caplog):
+        api.get_device_list.return_value = [make_smartrent_device(DoorLock, device_id=101)]
+
+        self.act(plugin, "SetCoolSetpoint", actionValue=72)
+
+        assert submitted == []
+        assert (
+            "The SmartRent device associated with 'Front Door' was not found to be a SmartRent Thermostat!"
+            in caplog.messages
+        )
+
+
+class TestValidatePrefsConfigUi:
+    @staticmethod
+    def values(**values):
+        return indigo.Dict({"email": "me@example.com", "password": "secret", "tfa-secret": SECRET} | values)
+
+    def test_valid(self, plugin):
+        assert plugin.validatePrefsConfigUi(self.values()) is True
+
+    @pytest.mark.parametrize("field", ["email", "password", "tfa-secret"])
+    def test_required(self, plugin, field):
+        values = self.values(**{field: ""})
+
+        is_valid, values_dict, errors = plugin.validatePrefsConfigUi(values)
+
+        assert is_valid is False
+        assert values_dict is values
+        assert dict(errors) == {field: "A value is required!"}
+
+    def test_missing_fields(self, plugin):
+        _, _, errors = plugin.validatePrefsConfigUi(indigo.Dict())
+
+        assert set(errors.keys()) == {"email", "password", "tfa-secret"}
+
+    @pytest.mark.parametrize("secret", ["not base32!", "abc"])
+    def test_invalid_tfa_secret(self, plugin, secret):
+        is_valid, _, errors = plugin.validatePrefsConfigUi(self.values(**{"tfa-secret": secret}))
+
+        assert is_valid is False
+        assert errors["tfa-secret"].startswith("Invalid 2FA secret: ")
+
+
+class TestValidateOtherConfigUi:
+    @pytest.mark.parametrize("smartrent_device", ["", "-1"])
+    def test_device_requires_smartrent_device(self, plugin, smartrent_device):
+        values = indigo.Dict({"smartrent-device": smartrent_device})
+
+        is_valid, values_dict, errors = plugin.validateDeviceConfigUi(values, "lock", 0)
+
+        assert is_valid is False
+        assert values_dict is values
+        assert dict(errors) == {"smartrent-device": "Select a SmartRent device."}
+
+    def test_device_missing_smartrent_device(self, plugin):
+        is_valid, _, _ = plugin.validateDeviceConfigUi(indigo.Dict(), "lock", 0)
+
+        assert is_valid is False
+
+    def test_device_valid(self, plugin):
+        values = indigo.Dict({"smartrent-device": "101"})
+
+        assert plugin.validateDeviceConfigUi(values, "lock", 0) == (True, values)
+
+    def test_action_valid(self, plugin):
+        assert plugin.validateActionConfigUi(indigo.Dict(), "", 0) is True
+
+    def test_event_valid(self, plugin):
+        assert plugin.validateEventConfigUi(indigo.Dict(), "", 0) is True
+
+
+class TestClosedPrefsConfigUi:
+    def test_cancelled(self, plugin, caplog):
+        caplog.clear()
+
+        plugin.closedPrefsConfigUi(indigo.Dict({"log-level": "debug", "email": "new@example.com"}), True)
+
+        assert plugin.indigo_log_handler.level == logging.INFO
+        assert caplog.records == []
+
+    def test_log_level_applied(self, plugin):
+        plugin.closedPrefsConfigUi(indigo.Dict({"log-level": "debug"}), False)
+
+        assert plugin.indigo_log_handler.level == logging.DEBUG
+
+    def test_credentials_changed(self, plugin, caplog):
+        plugin.email, plugin.password, plugin.tfa_secret = "me@example.com", "secret", SECRET
+
+        plugin.closedPrefsConfigUi(
+            indigo.Dict({"email": "new@example.com", "password": "secret", "tfa-secret": SECRET}), False
+        )
+
+        assert "SmartRent credentials changed. Reload the plugin to reconnect." in caplog.messages
+
+    def test_credentials_unchanged(self, plugin, caplog):
+        plugin.email, plugin.password, plugin.tfa_secret = "me@example.com", "secret", SECRET
+
+        plugin.closedPrefsConfigUi(
+            indigo.Dict({"email": "me@example.com", "password": "secret", "tfa-secret": SECRET}), False
+        )
+
+        assert "SmartRent credentials changed. Reload the plugin to reconnect." not in caplog.messages
+
+
+class TestSetLogLevel:
+    @pytest.mark.parametrize(
+        ("level", "handler_level"), [("debug", logging.DEBUG), ("info", logging.INFO), ("warning", logging.WARNING)]
+    )
+    def test_levels(self, plugin, level, handler_level):
+        plugin.setLogLevel(level)
+
+        assert plugin.indigo_log_handler.level == handler_level
+
+    @pytest.mark.indigo_plugin_prefs({"log-level": "debug"})
+    def test_saved_level_applied_at_init(self, plugin):
+        assert plugin.indigo_log_handler.level == logging.DEBUG
+
+    def test_invalid_level(self, plugin, caplog):
+        plugin.setLogLevel("verbose")
+
+        assert plugin.indigo_log_handler.level == logging.INFO
+        assert "Attempted to set the log level to an unhandled value: verbose" in caplog.messages
+
+
+class TestGenerate2faCode:
+    def test_code_generated(self, plugin):
+        values = plugin.generate_2fa_code(indigo.Dict({"tfa-secret": SECRET}))
+
+        assert values["tfa-code"] == TOTP(SECRET).now()
+
+    def test_missing_secret(self, plugin):
+        values, errors = plugin.generate_2fa_code(indigo.Dict({"tfa-code": "123456"}))
+
+        assert values["tfa-code"] == ""
+        assert dict(errors) == {"tfa-secret": "A value is required!"}
+
+    def test_invalid_secret(self, plugin):
+        values, errors = plugin.generate_2fa_code(indigo.Dict({"tfa-secret": "not base32!"}))
+
+        assert values["tfa-code"] == ""
+        assert errors["tfa-secret"].startswith("Invalid 2FA secret: ")
+
+
+class TestGetSmartRentDevices:
+    def test_not_connected(self, plugin):
+        assert plugin.get_smartrent_devices("lock") == [(-1, "%%disabled:No connection to SmartRent API%%")]
+
+    def test_none_found(self, plugin, api):
+        api.get_locks.return_value = []
+
+        assert plugin.get_smartrent_devices("lock") == [(-1, "%%disabled:No SmartRent devices found!%%")]
+
+    def test_filtered(self, plugin, api):
+        api.get_locks.return_value = [make_smartrent_device(DoorLock, device_id=101)]
+        api.get_thermostats.return_value = [make_smartrent_device(Thermostat, device_id=102)]
+
+        assert plugin.get_smartrent_devices("lock") == [(101, "SmartRent 101")]
+        assert plugin.get_smartrent_devices("lock, thermostat") == [(101, "SmartRent 101"), (102, "SmartRent 102")]
+
+    @pytest.mark.parametrize(
+        ("filter", "method"),
+        [
+            ("thermostat", "get_thermostats"),
+            ("binary_switch", "get_binary_switches"),
+            ("multilevel_switch", "get_multilevel_switches"),
+            ("leak_sensor", "get_leak_sensors"),
+            ("motion_sensor", "get_motion_sensors"),
+        ],
+    )
+    def test_filter_types(self, plugin, api, filter, method):
+        getattr(api, method).return_value = [make_smartrent_device(LeakSensor, device_id=103)]
+
+        assert plugin.get_smartrent_devices(filter) == [(103, "SmartRent 103")]
+
+
+def test_menu_changed_returns_values(plugin):
+    values = indigo.Dict({"smartrent-device": "101"})
+
+    assert plugin.menuChanged(values) is values
+
+
+def test_closed_device_config_ui(plugin):
+    assert plugin.closedDeviceConfigUi(indigo.Dict(), False, "lock", 1) is True
