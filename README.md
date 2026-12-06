@@ -114,11 +114,11 @@ The device also reports current temperature, humidity, whether heating or coolin
 
 ### Leak Sensor
 
-Leak sensors are Indigo sensor devices. They show **Leak** or **Dry** in the device list, with the tripped sensor icon while a leak is detected.
+Leak sensors are Indigo sensor devices. They show **Leak** or **Dry** in the device list, with the tripped sensor icon while a leak is detected. Until SmartRent reports a state for the sensor, it shows **Unknown** with no state icon instead of Dry, and its last `onOffState` value is kept.
 
 | State | Description |
 |---|---|
-| `onOffState` | `true` when a leak is detected (shown as Leak / Dry). |
+| `onOffState` | `true` when a leak is detected (shown as Leak / Dry, or Unknown until a state is reported). |
 | `batteryLevel` | Battery percentage reported by the sensor. |
 | `online` | Whether SmartRent reports the sensor as online. |
 
