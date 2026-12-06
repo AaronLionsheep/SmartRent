@@ -400,47 +400,43 @@ class Plugin(indigo.PluginBase):
             else:
                 self.logger.warning(f"Unsupported fan mode: {action.actionMode}")
 
-        elif action.thermostatAction == indigo.kThermostatAction.SetCoolSetpoint:
-            value = action.actionValue
+        elif (setpoint := self.setpoint_for_action(device, action)) is not None:
+            kind, value = setpoint
+            setter = (
+                smartrent_device.async_set_cooling_setpoint
+                if kind == "cool"
+                else smartrent_device.async_set_heating_setpoint
+            )
             self.run(
-                smartrent_device.async_set_cooling_setpoint(value),
-                description=f"set cool setpoint of '{device.name}' to {value}",
+                setter(value),
+                description=f"set {kind} setpoint of '{device.name}' to {value}",
             )
 
-        elif action.thermostatAction == indigo.kThermostatAction.SetHeatSetpoint:
-            value = action.actionValue
-            self.run(
-                smartrent_device.async_set_heating_setpoint(value),
-                description=f"set heat setpoint of '{device.name}' to {value}",
-            )
+    @staticmethod
+    def round_setpoint(value: float) -> int:
+        """SmartRent thermostats use whole degrees, so send setpoints as integers (e.g. "68", not "68.0")."""
+        return int(round(value))
 
-        elif action.thermostatAction == indigo.kThermostatAction.DecreaseCoolSetpoint:
-            value = device.coolSetpoint - action.actionValue
-            self.run(
-                smartrent_device.async_set_cooling_setpoint(value),
-                description=f"set cool setpoint of '{device.name}' to {value}",
-            )
-
-        elif action.thermostatAction == indigo.kThermostatAction.IncreaseCoolSetpoint:
-            value = device.coolSetpoint + action.actionValue
-            self.run(
-                smartrent_device.async_set_cooling_setpoint(value),
-                description=f"set cool setpoint of '{device.name}' to {value}",
-            )
-
-        elif action.thermostatAction == indigo.kThermostatAction.DecreaseHeatSetpoint:
-            value = device.heatSetpoint - action.actionValue
-            self.run(
-                smartrent_device.async_set_heating_setpoint(value),
-                description=f"set heat setpoint of '{device.name}' to {value}",
-            )
-
-        elif action.thermostatAction == indigo.kThermostatAction.IncreaseHeatSetpoint:
-            value = device.heatSetpoint + action.actionValue
-            self.run(
-                smartrent_device.async_set_heating_setpoint(value),
-                description=f"set heat setpoint of '{device.name}' to {value}",
-            )
+    @classmethod
+    def setpoint_for_action(cls, device, action) -> tuple[str, int] | None:
+        """Returns ("cool" | "heat", whole-degree setpoint) for a setpoint action, or None for other actions."""
+        kinds = indigo.kThermostatAction
+        # action -> (kind, sign); sign is None for Set and +1/-1 for Increase/Decrease from the current setpoint
+        table = {
+            kinds.SetCoolSetpoint: ("cool", None),
+            kinds.SetHeatSetpoint: ("heat", None),
+            kinds.IncreaseCoolSetpoint: ("cool", 1),
+            kinds.DecreaseCoolSetpoint: ("cool", -1),
+            kinds.IncreaseHeatSetpoint: ("heat", 1),
+            kinds.DecreaseHeatSetpoint: ("heat", -1),
+        }
+        if action.thermostatAction not in table:
+            return None
+        kind, sign = table[action.thermostatAction]
+        if sign is None:
+            return kind, cls.round_setpoint(action.actionValue)
+        current = cls.round_setpoint(device.coolSetpoint if kind == "cool" else device.heatSetpoint)
+        return kind, cls.round_setpoint(current + sign * action.actionValue)
 
     ##########################################################################
     # MARK: SmartRent
