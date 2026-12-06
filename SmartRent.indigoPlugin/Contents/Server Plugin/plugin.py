@@ -36,10 +36,11 @@ INDIGO_SMARTRENT_HVAC_FAN_MODES = {
 SMARTRENT_INDIGO_HVAC_MODES = {
     "cool": indigo.kHvacMode.Cool,
     "heat": indigo.kHvacMode.Heat,
+    "aux_heat": indigo.kHvacMode.Heat,
     "auto": indigo.kHvacMode.HeatCool,
     "off": indigo.kHvacMode.Off,
 }
-"""Mapping of SmartRent Hvac modes to Indigo Hvac modes"""
+"""Mapping of SmartRent Hvac modes to Indigo Hvac modes (aux heat is shown as Heat; see the hvacMode state)"""
 
 INDIGO_SMARTRENT_HVAC_MODES = {
     indigo.kHvacMode.Cool: "cool",
@@ -529,18 +530,20 @@ class Plugin(indigo.PluginBase):
                 }
             )
 
-            # Only update fan modes that map to Indigo fan modes
+            # Always keep the raw SmartRent values; only warn about unsupported values when they change
             fan_mode = smartrent_device.get_fan_mode()
+            state_updates["fanMode"] = fan_mode or ""
             if fan_mode in SMARTRENT_INDIGO_HVAC_FAN_MODES:
                 state_updates["hvacFanMode"] = SMARTRENT_INDIGO_HVAC_FAN_MODES[fan_mode]
-            else:
+            elif fan_mode != device.states.get("fanMode"):
                 self.logger.warning(f"Unsupported fan mode from SmartRent for '{device.name}': {fan_mode}")
 
             # Only update HVAC modes that map to Indigo HVAC modes
             hvac_mode = smartrent_device.get_mode()
+            state_updates["hvacMode"] = hvac_mode or ""
             if hvac_mode in SMARTRENT_INDIGO_HVAC_MODES:
                 state_updates["hvacOperationMode"] = SMARTRENT_INDIGO_HVAC_MODES[hvac_mode]
-            else:
+            elif hvac_mode != device.states.get("hvacMode"):
                 self.logger.warning(f"Unsupported HVAC mode from SmartRent for '{device.name}': {hvac_mode}")
 
         elif device.deviceTypeId == "lock":

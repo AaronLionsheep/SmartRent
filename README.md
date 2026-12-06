@@ -107,10 +107,13 @@ Thermostats are native Indigo thermostat devices and support the built-in thermo
 | Indigo | SmartRent |
 |---|---|
 | HVAC mode Heat / Cool / Heat-Cool (Auto) / Off | `heat` / `cool` / `auto` / `off` |
+| HVAC mode Heat (incoming only) | `aux_heat` |
 | Fan mode Auto / Always On | `auto` / `on` |
 | Heat and cool setpoints | Heating and cooling setpoints |
 
 The device also reports current temperature, humidity, whether heating or cooling is running, and an `online` state.
+
+SmartRent's `aux_heat` mode (for example, a heat pump in emergency heat) shows as Heat in Indigo. To tell it apart from normal heat, use the `hvacMode` state, which holds SmartRent's raw HVAC mode (`heat`, `aux_heat`, ...). The `fanMode` state likewise holds SmartRent's raw fan mode. If SmartRent reports a mode Indigo has no equivalent for, the Indigo mode is left unchanged and a warning is logged once, until the value changes.
 
 ### Leak Sensor
 
