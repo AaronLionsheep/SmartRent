@@ -499,9 +499,9 @@ class TestActionControlThermostat:
         return thermostat
 
     @staticmethod
-    def act(plugin, thermostat_action, **attrs):
+    def act(plugin, thermostat_action, device_attrs=None, **attrs):
         action = MagicMock(thermostatAction=getattr(indigo.kThermostatAction, thermostat_action), **attrs)
-        device = make_device("thermostat", coolSetpoint=75, heatSetpoint=68)
+        device = make_device("thermostat", **({"coolSetpoint": 75, "heatSetpoint": 68} | (device_attrs or {})))
         plugin.actionControlThermostat(action, device)
 
     @pytest.mark.parametrize(
@@ -541,22 +541,53 @@ class TestActionControlThermostat:
         assert "Unsupported fan mode: 99" in caplog.messages
 
     @pytest.mark.parametrize(
-        ("thermostat_action", "method", "value"),
+        ("thermostat_action", "method", "action_value", "value"),
         [
-            ("SetCoolSetpoint", "async_set_cooling_setpoint", 2),
-            ("SetHeatSetpoint", "async_set_heating_setpoint", 2),
-            ("DecreaseCoolSetpoint", "async_set_cooling_setpoint", 73),
-            ("IncreaseCoolSetpoint", "async_set_cooling_setpoint", 77),
-            ("DecreaseHeatSetpoint", "async_set_heating_setpoint", 66),
-            ("IncreaseHeatSetpoint", "async_set_heating_setpoint", 70),
+            ("SetCoolSetpoint", "async_set_cooling_setpoint", 2, 2),
+            ("SetHeatSetpoint", "async_set_heating_setpoint", 2, 2),
+            ("SetCoolSetpoint", "async_set_cooling_setpoint", 68.0, 68),
+            ("SetHeatSetpoint", "async_set_heating_setpoint", 68.4, 68),
+            ("DecreaseCoolSetpoint", "async_set_cooling_setpoint", 2, 73),
+            ("IncreaseCoolSetpoint", "async_set_cooling_setpoint", 2, 77),
+            ("DecreaseHeatSetpoint", "async_set_heating_setpoint", 2, 66),
+            ("IncreaseHeatSetpoint", "async_set_heating_setpoint", 2, 70),
+            ("IncreaseCoolSetpoint", "async_set_cooling_setpoint", 2.0, 77),
+            ("DecreaseHeatSetpoint", "async_set_heating_setpoint", 2.0, 66),
         ],
     )
-    def test_setpoints(self, plugin, thermostat, submitted, thermostat_action, method, value):
-        """Set actions use the action value; increase and decrease change the device's setpoint (75 cool, 68 heat)"""
-        self.act(plugin, thermostat_action, actionValue=2)
+    def test_setpoints(self, plugin, thermostat, submitted, thermostat_action, method, action_value, value):
+        """Set actions use the action value; increase and decrease change the device's setpoint (75 cool, 68 heat).
+        The setpoint sent is always a whole number."""
+        self.act(plugin, thermostat_action, actionValue=action_value)
         wait(submitted, timeout=5)
 
         getattr(thermostat, method).assert_awaited_once_with(value)
+        assert isinstance(getattr(thermostat, method).await_args.args[0], int)
+
+    @pytest.mark.parametrize(
+        ("thermostat_action", "method", "attribute", "current", "value"),
+        [
+            ("IncreaseCoolSetpoint", "async_set_cooling_setpoint", "coolSetpoint", 74.5, 75),
+            ("DecreaseCoolSetpoint", "async_set_cooling_setpoint", "coolSetpoint", 74.5, 73),
+            ("IncreaseHeatSetpoint", "async_set_heating_setpoint", "heatSetpoint", 67.6, 69),
+            ("DecreaseHeatSetpoint", "async_set_heating_setpoint", "heatSetpoint", 67.6, 67),
+        ],
+    )
+    def test_fractional_current_setpoint(
+        self, plugin, thermostat, submitted, thermostat_action, method, attribute, current, value
+    ):
+        """Increase and decrease start from the rounded current setpoint"""
+        self.act(plugin, thermostat_action, device_attrs={attribute: current}, actionValue=1.0)
+        wait(submitted, timeout=5)
+
+        getattr(thermostat, method).assert_awaited_once_with(value)
+
+    def test_half_step_from_fractional_setpoint(self, plugin, thermostat, submitted):
+        """A half step from a fractional setpoint rounds the current setpoint first, then the result, so it never drifts"""
+        self.act(plugin, "IncreaseHeatSetpoint", device_attrs={"heatSetpoint": 67.5}, actionValue=0.5)
+        wait(submitted, timeout=5)
+
+        thermostat.async_set_heating_setpoint.assert_awaited_once_with(68)
 
     def test_wrong_smartrent_type(self, plugin, api, submitted, caplog):
         api.get_device_list.return_value = [make_smartrent_device(DoorLock, device_id=101)]
