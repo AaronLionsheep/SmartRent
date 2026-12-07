@@ -1,2 +1,22 @@
 <?xml version="1.0"?>
-<Events></Events>
+<Events>
+    <Event id="lockEvent">
+        <Name>Lock Event</Name>
+        <ConfigUI>
+            <Field id="lock" type="menu" defaultValue="any">
+                <Label>Lock:</Label>
+                <List class="self" method="get_lock_event_locks"/>
+            </Field>
+            <Field id="alarmType" type="menu" defaultValue="any">
+                <Label>Event:</Label>
+                <List class="self" method="get_lock_event_types"/>
+            </Field>
+            <Field id="userSlot" type="textfield" visibleBindingId="alarmType" visibleBindingValue="18,19,33,112,113,131,132">
+                <Label>User code slot:</Label>
+            </Field>
+            <Field id="userSlotHint" type="label" fontSize="small" fontColor="darkgray" visibleBindingId="alarmType" visibleBindingValue="18,19,33,112,113,131,132">
+                <Label>Leave blank to match any user code slot. For keypad events, slot 0 is the master code.</Label>
+            </Field>
+        </ConfigUI>
+    </Event>
+</Events>

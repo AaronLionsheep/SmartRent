@@ -280,6 +280,281 @@ class TestUpdateLock:
         )
 
 
+class TestLockEvent:
+    @staticmethod
+    def make_trigger(trigger_id=1, lock="any", alarm_type="any", user_slot="", name="Trigger"):
+        trigger = MagicMock()
+        trigger.id = trigger_id
+        trigger.name = name
+        trigger.pluginTypeId = "lockEvent"
+        trigger.pluginProps = {"lock": lock, "alarmType": alarm_type, "userSlot": user_slot}
+        return trigger
+
+    @staticmethod
+    def make_lock(notification=None):
+        lock = DoorLock(101, MagicMock())
+        lock._locked = True
+        lock._notification = notification
+        return lock
+
+    @staticmethod
+    def notify(lock, notification):
+        """Delivers a websocket notification event to a lock, as smartrent-py does."""
+        asyncio.run(lock._update({"name": "notifications", "last_read_state": notification}))
+
+    @pytest.fixture()
+    def execute(self, monkeypatch):
+        """The mocked indigo.trigger.execute"""
+        monkeypatch.setattr(indigo, "trigger", MagicMock(), raising=False)
+        return indigo.trigger.execute
+
+    @pytest.fixture()
+    def started(self, plugin, api, submitted, execute):
+        """A started lock that has a stored notification, and the SmartRent lock behind it."""
+        device = make_device("lock", id=7)
+        lock = self.make_lock("ALARM_TYPE_19_LEVEL_3")
+        api.get_device_list.return_value = [lock]
+        lock.start_updater = MagicMock()
+        plugin.deviceStartComm(device)
+        return device, lock
+
+    def test_trigger_start_and_stop(self, plugin):
+        trigger = self.make_trigger(trigger_id=5)
+
+        plugin.triggerStartProcessing(trigger)
+        assert plugin._triggers == {5: trigger}
+
+        plugin.triggerStopProcessing(trigger)
+        assert plugin._triggers == {}
+
+        plugin.triggerStopProcessing(trigger)
+        assert plugin._triggers == {}
+
+    @pytest.mark.parametrize(
+        ("props", "device_id", "notification", "expected"),
+        [
+            ({"lock": "any", "alarmType": "any"}, 7, "ALARM_TYPE_19_LEVEL_3", True),
+            ({"lock": "any", "alarmType": "any"}, 7, "unrecognized", True),
+            ({}, 7, "ALARM_TYPE_19_LEVEL_3", True),
+            ({"lock": "7", "alarmType": "19", "userSlot": "3"}, 7, "ALARM_TYPE_19_LEVEL_3", True),
+            ({"lock": "7", "alarmType": "19", "userSlot": " 3 "}, 7, "ALARM_TYPE_19_LEVEL_3", True),
+            ({"lock": "8", "alarmType": "19", "userSlot": "3"}, 7, "ALARM_TYPE_19_LEVEL_3", False),
+            ({"lock": "7", "alarmType": "18", "userSlot": "3"}, 7, "ALARM_TYPE_19_LEVEL_3", False),
+            ({"lock": "7", "alarmType": "19", "userSlot": "4"}, 7, "ALARM_TYPE_19_LEVEL_3", False),
+            ({"lock": "7", "alarmType": "19", "userSlot": "0"}, 7, "ALARM_TYPE_19_LEVEL_0", True),
+            ({"lock": "7", "alarmType": "19", "userSlot": ""}, 7, "ALARM_TYPE_19_LEVEL_9", True),
+            ({"lock": "7", "alarmType": "19"}, 7, "ALARM_TYPE_19_LEVEL_9", True),
+            ({"lock": "7", "alarmType": "19"}, 7, "unrecognized", False),
+            ({"lock": "7", "alarmType": "19"}, 7, None, False),
+            ({"lock": "any", "alarmType": "9"}, 7, "ALARM_TYPE_9_LEVEL_2", True),
+            # The slot filter only applies to events whose level is a user code slot
+            ({"lock": "any", "alarmType": "9", "userSlot": "1"}, 7, "ALARM_TYPE_9_LEVEL_2", True),
+            ({"lock": "any", "alarmType": "any", "userSlot": "1"}, 7, "ALARM_TYPE_19_LEVEL_3", True),
+        ],
+    )
+    def test_matching(self, plugin, props, device_id, notification, expected):
+        assert plugin.lock_event_matches(props, device_id, notification) is expected
+
+    def test_fires_only_matching_triggers(self, plugin, execute):
+        device = make_device("lock", id=7)
+        front_door_user_3 = self.make_trigger(1, lock="7", alarm_type="19", user_slot="3")
+        other_user = self.make_trigger(2, lock="7", alarm_type="19", user_slot="4")
+        other_lock = self.make_trigger(3, lock="8", alarm_type="19", user_slot="3")
+        any_lock = self.make_trigger(4)
+        for trigger in (front_door_user_3, other_user, other_lock, any_lock):
+            plugin.triggerStartProcessing(trigger)
+
+        plugin.fire_lock_event_triggers(device, "ALARM_TYPE_19_LEVEL_3")
+
+        assert [call.args[0] for call in execute.call_args_list] == [front_door_user_3, any_lock]
+
+    def test_stopped_trigger_does_not_fire(self, plugin, execute):
+        trigger = self.make_trigger()
+        plugin.triggerStartProcessing(trigger)
+        plugin.triggerStopProcessing(trigger)
+
+        plugin.fire_lock_event_triggers(make_device("lock"), "ALARM_TYPE_19_LEVEL_3")
+
+        execute.assert_not_called()
+
+    def test_other_trigger_types_ignored(self, plugin, execute):
+        trigger = self.make_trigger()
+        trigger.pluginTypeId = "somethingElse"
+        plugin.triggerStartProcessing(trigger)
+
+        plugin.fire_lock_event_triggers(make_device("lock"), "ALARM_TYPE_19_LEVEL_3")
+
+        execute.assert_not_called()
+
+    def test_invalid_slot_logged_and_skipped(self, plugin, execute, caplog):
+        plugin.triggerStartProcessing(self.make_trigger(1, alarm_type="19", user_slot="abc", name="Bad"))
+        plugin.triggerStartProcessing(self.make_trigger(2, alarm_type="19", user_slot="3"))
+
+        plugin.fire_lock_event_triggers(make_device("lock"), "ALARM_TYPE_19_LEVEL_3")
+
+        assert "Lock Event trigger 'Bad' has an invalid user code slot!" in caplog.messages
+        assert execute.call_count == 1
+
+    def test_device_start_does_not_fire(self, plugin, started, execute):
+        """The stored notification read when a device starts isn't a new event"""
+        plugin.triggerStartProcessing(self.make_trigger())
+        device, lock = started
+        plugin.deviceStopComm(device)
+        plugin.deviceStartComm(device)
+
+        execute.assert_not_called()
+        assert state_updates(device)["lastNotification"]["value"] == "ALARM_TYPE_19_LEVEL_3"
+
+    def test_initial_update_does_not_fire(self, plugin, execute):
+        plugin.triggerStartProcessing(self.make_trigger())
+        device = make_device("lock")
+        lock = make_smartrent_device(DoorLock, get_locked=True, get_notification="ALARM_TYPE_19_LEVEL_3")
+
+        plugin.update_device_from_smartrent(device, lock)
+
+        execute.assert_not_called()
+
+    def test_live_notification_fires(self, plugin, started, execute):
+        device, lock = started
+        plugin.triggerStartProcessing(self.make_trigger(lock="7", alarm_type="19", user_slot="3"))
+
+        self.notify(lock, "ALARM_TYPE_19_LEVEL_3")
+        assert execute.call_count == 1
+
+        self.notify(lock, "ALARM_TYPE_19_LEVEL_4")
+        assert execute.call_count == 1
+
+    def test_identical_notifications_fire_twice(self, plugin, started, execute):
+        device, lock = started
+        plugin.triggerStartProcessing(self.make_trigger(alarm_type="22"))
+
+        self.notify(lock, "ALARM_TYPE_22_LEVEL_1")
+        self.notify(lock, "ALARM_TYPE_22_LEVEL_1")
+
+        assert execute.call_count == 2
+
+    def test_other_updates_do_not_fire(self, plugin, started, execute):
+        """The callbacks also run for lock state events and REST fetches, which don't carry a notification"""
+        device, lock = started
+        plugin.triggerStartProcessing(self.make_trigger())
+
+        asyncio.run(lock._update({"name": "locked", "last_read_state": "false"}))
+        asyncio.run(lock._async_call_callbacks())
+
+        execute.assert_not_called()
+
+    def test_fetch_does_not_fire(self, plugin, started, execute):
+        device, lock = started
+        plugin.triggerStartProcessing(self.make_trigger())
+        lock._fetch_state_helper(
+            {
+                "name": "Front Door",
+                "attributes": [
+                    {"name": "locked", "state": "true"},
+                    {"name": "notifications", "state": "ALARM_TYPE_21_LEVEL_1"},
+                ],
+            }
+        )
+
+        asyncio.run(lock._async_call_callbacks())
+
+        execute.assert_not_called()
+
+    def test_each_device_sharing_a_lock_fires(self, plugin, started, execute):
+        """Indigo devices that share one SmartRent lock each see the notification"""
+        device, lock = started
+        second = make_device("lock", id=8, name="Back Door")
+        plugin.deviceStartComm(second)
+        plugin.triggerStartProcessing(self.make_trigger(1, lock="7"))
+        plugin.triggerStartProcessing(self.make_trigger(2, lock="8"))
+
+        self.notify(lock, "ALARM_TYPE_21_LEVEL_1")
+
+        assert sorted(call.args[0].id for call in execute.call_args_list) == [1, 2]
+
+    def test_tracking_is_applied_once(self, plugin):
+        lock = self.make_lock()
+
+        plugin._track_notification_events(lock)
+        wrapped = lock._update_parser
+        plugin._track_notification_events(lock)
+
+        assert lock._update_parser is wrapped
+
+    def test_fires_after_states_saved(self, plugin, started, execute):
+        """Trigger actions run on other threads, so they must find the new states already saved"""
+        device, lock = started
+        plugin.triggerStartProcessing(self.make_trigger())
+        calls = MagicMock()
+        calls.attach_mock(device.updateStatesOnServer, "save_states")
+        calls.attach_mock(device.updateStateOnServer, "save_lock_status")
+        calls.attach_mock(execute, "execute")
+
+        self.notify(lock, "ALARM_TYPE_19_LEVEL_3")
+
+        names = [call[0] for call in calls.mock_calls]
+        assert names.count("execute") == 1
+        assert names.index("execute") > names.index("save_states")
+        assert names.index("execute") > names.index("save_lock_status")
+        assert state_updates(device)["lastNotification"]["value"] == "ALARM_TYPE_19_LEVEL_3"
+
+    def test_notification_state_still_updated(self, plugin, started):
+        device, lock = started
+
+        self.notify(lock, "ALARM_TYPE_22_LEVEL_1")
+
+        assert lock.get_notification() == "ALARM_TYPE_22_LEVEL_1"
+        assert state_updates(device)["lastNotification"]["value"] == "ALARM_TYPE_22_LEVEL_1"
+
+    def test_trigger_error_does_not_break_update(self, plugin, started, execute, caplog):
+        device, lock = started
+        plugin.triggerStartProcessing(self.make_trigger())
+        execute.side_effect = RuntimeError("boom")
+
+        self.notify(lock, "ALARM_TYPE_22_LEVEL_1")
+
+        assert "Failed to update 'Front Door' from SmartRent" in caplog.messages
+
+    def test_lock_menu(self, plugin, monkeypatch):
+        locks = [make_device(id=2, name="back"), make_device(id=1, name="Front")]
+        devices = MagicMock()
+        devices.iter.return_value = locks
+        monkeypatch.setattr(indigo, "devices", devices, raising=False)
+
+        assert plugin.get_lock_event_locks() == [("any", "Any lock"), ("2", "back"), ("1", "Front")]
+        devices.iter.assert_called_once_with("self.lock")
+
+    def test_event_menu(self, plugin):
+        menu = plugin.get_lock_event_types()
+
+        assert menu[0] == ("any", "Any event")
+        assert ("19", "Unlocked at keypad") in menu
+        assert ("9", "Deadbolt jammed") in menu
+
+    @pytest.mark.parametrize("slot", ["", " ", "0", "3", " 12 "])
+    def test_validate_valid_slot(self, plugin, slot):
+        values = indigo.Dict({"lock": "any", "alarmType": "19", "userSlot": slot})
+
+        assert plugin.validateEventConfigUi(values, "lockEvent", 0) is True
+
+    @pytest.mark.parametrize("slot", ["-1", "abc", "1.5", "1 2", "\u0663"])
+    def test_validate_invalid_slot(self, plugin, slot):
+        values = indigo.Dict({"lock": "any", "alarmType": "19", "userSlot": slot})
+
+        valid, returned, errors = plugin.validateEventConfigUi(values, "lockEvent", 0)
+
+        assert valid is False
+        assert returned is values
+        assert "userSlot" in errors
+
+    @pytest.mark.parametrize("alarm_type", ["any", "9", "21"])
+    def test_validate_ignores_slot_for_other_events(self, plugin, alarm_type):
+        """The slot field is hidden for these events, so a leftover value isn't an error"""
+        values = indigo.Dict({"lock": "any", "alarmType": alarm_type, "userSlot": "abc"})
+
+        assert plugin.validateEventConfigUi(values, "lockEvent", 0) is True
+
+
 class TestUpdateThermostat:
     @staticmethod
     def make_thermostat(**getters):

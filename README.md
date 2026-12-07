@@ -93,11 +93,21 @@ SmartRent reports lock events as Z-Wave alarm codes in the form `ALARM_TYPE_<typ
 | 167 | Low battery | Battery % |
 | 168 | Critical battery | Battery % |
 
-To see what your lock sends, set the plugin's log level to **Debug** and operate the lock: each new notification is logged with its description. To trigger on a specific event, use a **Device State Changed** trigger on `lastNotification` with the raw value, since it doesn't change if the descriptions are reworded.
+To see what your lock sends, set the plugin's log level to **Debug** and operate the lock: each new notification is logged with its description.
 
-When setting up lock triggers, keep in mind:
+To trigger on lock events, create a trigger with the **SmartRent → Lock Event** type. It fires every time the lock reports a notification, and you can narrow it down with these options:
 
-- **The notification arrives after the lock state.** SmartRent sends them as separate updates, so `lockStatus` changes first and `lastNotification` a moment later. To act on *how* the lock was operated, trigger on `lastNotification` changing, not on `lockStatus`. An action triggered by `lockStatus` that reads `lastNotification` will see the previous event.
+- **Lock**: a specific lock, or **Any lock**.
+- **Event**: **Any event** or one of the events in the table above, such as **Unlocked at keypad** or **Deadbolt jammed**.
+- **User code slot**: for events that report a user code slot (such as **Unlocked at keypad**), only fire for that slot. Leave it blank for any slot, and use `0` for the master code.
+
+For example, a **Lock Event** trigger for **Unlocked at keypad**, user code slot `3` on your front door fires only when that code unlocks that door.
+
+Lock Event triggers only fire for notifications the lock reports while the plugin is running. They don't fire from the notification stored from before, when the plugin or a device starts.
+
+A **Device State Changed** trigger on `lastNotification` also works, but keep these limits in mind, which **Lock Event** triggers don't have:
+
+- **The notification arrives after the lock state.** SmartRent sends them as separate updates, so `lockStatus` changes first and `lastNotification` a moment later. An action triggered by `lockStatus` that reads `lastNotification` will see the previous event.
 - **Repeated notifications don't fire a trigger.** If the lock sends the same notification twice in a row (for example, two manual unlocks with nothing in between), the state's value doesn't change, so a **Device State Changed** trigger fires only the first time.
 
 ### Thermostat
