@@ -818,23 +818,23 @@ class Plugin(indigo.PluginBase):
         if self.api is None:
             return [(-1, "%%disabled:No connection to SmartRent API%%")]
 
-        filter = [item.strip() for item in filter.split(",")]
+        filters = [item.strip() for item in filter.split(",") if item.strip()]
         devices: list[SmartRentDevice] = []
 
-        if len(filter) == 0:
+        if not filters:
             devices.extend(self.api.get_device_list())
         else:
-            if "lock" in filter:
+            if "lock" in filters:
                 devices.extend(self.api.get_locks())
-            if "thermostat" in filter:
+            if "thermostat" in filters:
                 devices.extend(self.api.get_thermostats())
-            if "binary_switch" in filter:
+            if "binary_switch" in filters:
                 devices.extend(self.api.get_binary_switches())
-            if "multilevel_switch" in filter:
+            if "multilevel_switch" in filters:
                 devices.extend(self.api.get_multilevel_switches())
-            if "leak_sensor" in filter:
+            if "leak_sensor" in filters:
                 devices.extend(self.api.get_leak_sensors())
-            if "motion_sensor" in filter:
+            if "motion_sensor" in filters:
                 devices.extend(self.api.get_motion_sensors())
 
         if len(devices) == 0:
