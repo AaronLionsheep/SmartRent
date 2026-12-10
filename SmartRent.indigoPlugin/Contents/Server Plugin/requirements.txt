@@ -26,7 +26,7 @@ propcache==0.5.4
     # via
     #   aiohttp
     #   yarl
-pyotp==2.12.4
+pyotp==2.12.5
     # via -r requirements.in
 smartrent-py==0.5.2
     # via -r requirements.in
