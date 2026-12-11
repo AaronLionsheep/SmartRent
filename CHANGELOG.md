@@ -1,5 +1,32 @@
 # Changelog
 
+## [1.2.0](https://github.com/AaronLionsheep/SmartRent/compare/v1.1.2...v1.2.0) (2026-12-11)
+
+
+### Features
+
+* add Lock Event trigger for lock notifications ([#132](https://github.com/AaronLionsheep/SmartRent/issues/132)) ([9d7e268](https://github.com/AaronLionsheep/SmartRent/commit/9d7e2683f6c303c27f783f98dea84862dab48414))
+* normalize 2FA secret when saving config ([#131](https://github.com/AaronLionsheep/SmartRent/issues/131)) ([1f8d473](https://github.com/AaronLionsheep/SmartRent/commit/1f8d473fcc79d78f9dddd7ce2dbbec586b32228e))
+
+
+### Bug Fixes
+
+* close the aiohttp session on shutdown ([#130](https://github.com/AaronLionsheep/SmartRent/issues/130)) ([216c60c](https://github.com/AaronLionsheep/SmartRent/commit/216c60c7c1abd667b99e48113248968b81b179b6))
+* don't report unknown leak sensor state as Dry ([#128](https://github.com/AaronLionsheep/SmartRent/issues/128)) ([1e6b316](https://github.com/AaronLionsheep/SmartRent/commit/1e6b3165bcab499c1d6c9aa73071c7e0c35162eb))
+* fall back to all devices when the device list filter is empty ([#126](https://github.com/AaronLionsheep/SmartRent/issues/126)) ([c5114dc](https://github.com/AaronLionsheep/SmartRent/commit/c5114dc6780701ca978364b4c55024fb2630da2f))
+* round thermostat setpoints before sending to SmartRent ([#127](https://github.com/AaronLionsheep/SmartRent/issues/127)) ([7f6ec2e](https://github.com/AaronLionsheep/SmartRent/commit/7f6ec2e166af0a3fa542b8e685b831f70356d08f))
+* support aux_heat mode and log unmapped thermostat values once ([#129](https://github.com/AaronLionsheep/SmartRent/issues/129)) ([578883d](https://github.com/AaronLionsheep/SmartRent/commit/578883d88c36035797e1d7dd6d6f2e5e89e64f58))
+
+
+### Miscellaneous Chores
+
+* **deps:** update dependency pyotp to v2.12.5 ([#135](https://github.com/AaronLionsheep/SmartRent/issues/135)) ([d581243](https://github.com/AaronLionsheep/SmartRent/commit/d581243ff01dc18c884d020fb78c6c923557ece4))
+* **deps:** update dependency python to 3.15 ([#113](https://github.com/AaronLionsheep/SmartRent/issues/113)) ([ebcab03](https://github.com/AaronLionsheep/SmartRent/commit/ebcab03769a29888d5b3b9fda394220c6b2b546f))
+* **deps:** update dependency ruff to v0.17.7 ([#136](https://github.com/AaronLionsheep/SmartRent/issues/136)) ([db22dc7](https://github.com/AaronLionsheep/SmartRent/commit/db22dc7c2163c6e3423509dd68fa62898b56ab7b))
+* **deps:** update googleapis/release-please-action digest to 21a2b05 ([#133](https://github.com/AaronLionsheep/SmartRent/issues/133)) ([5d1331c](https://github.com/AaronLionsheep/SmartRent/commit/5d1331c1574f1f361a6c6f0037d1f9c6f4df3026))
+* **deps:** update googleapis/release-please-action digest to 668c1de ([#134](https://github.com/AaronLionsheep/SmartRent/issues/134)) ([c3b81da](https://github.com/AaronLionsheep/SmartRent/commit/c3b81da356cea16c863b202e6bc90eda92f8c276))
+* **deps:** update marocchino/sticky-pull-request-comment action to v4 ([#137](https://github.com/AaronLionsheep/SmartRent/issues/137)) ([9694c25](https://github.com/AaronLionsheep/SmartRent/commit/9694c25187aa09b24263e45024ce1ab31cc1ab10))
+
 ## [1.1.2](https://github.com/AaronLionsheep/SmartRent/compare/v1.1.1...v1.1.2) (2026-12-06)
 
 
