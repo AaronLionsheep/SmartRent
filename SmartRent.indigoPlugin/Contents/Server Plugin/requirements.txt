@@ -14,7 +14,7 @@ frozenlist==1.8.0
     # via
     #   aiohttp
     #   aiosignal
-idna==3.21
+idna==3.22
     # via yarl
 more-itertools==11.2.1
     # via -r requirements.in
