@@ -18,7 +18,7 @@ idna==3.22
     # via yarl
 more-itertools==11.2.1
     # via -r requirements.in
-multidict==7.2.1
+multidict==7.3.0
     # via
     #   aiohttp
     #   yarl
